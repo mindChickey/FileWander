@@ -153,7 +153,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       type === 'toggleHidden' ||
       type === 'jump' ||
       type === 'workspaceRoot' ||
-      type === 'follow'
+      type === 'follow' ||
+      type === 'create'
     ) {
       this.sidebarFocused = true;
     }
@@ -188,6 +189,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         break;
       case 'follow':
         await this.revealActiveFile({ fallback: false });
+        break;
+      case 'create':
+        await this.createEntry();
         break;
       case 'select':
         if (typeof message.index === 'number') {
@@ -230,6 +234,59 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return (
       vscode.workspace.getWorkspaceFolder(this.cwd)?.uri ?? vscode.workspace.workspaceFolders?.[0]?.uri
     );
+  }
+
+  private async createEntry(): Promise<void> {
+    const value = await vscode.window.showInputBox({
+      title: '新建',
+      prompt: '在当前目录新建。名称以 / 结尾时创建目录。',
+      placeHolder: '文件名 或 目录名/',
+      validateInput: (text) => {
+        const trimmed = text.trim();
+        if (!trimmed) {
+          return undefined;
+        }
+        return parseNewName(trimmed) ? undefined : '名称无效';
+      },
+    });
+    if (value === undefined) {
+      return;
+    }
+    const parsed = parseNewName(value);
+    if (!parsed) {
+      return;
+    }
+    const target = vscode.Uri.joinPath(this.cwd, parsed.name);
+    try {
+      await vscode.workspace.fs.stat(target);
+      void vscode.window.showErrorMessage(`${parsed.name} 已存在`);
+      return;
+    } catch (error) {
+      if (!isNotFound(error)) {
+        void vscode.window.showErrorMessage(`无法创建 ${parsed.name}`);
+        return;
+      }
+    }
+    try {
+      if (parsed.directory) {
+        await vscode.workspace.fs.createDirectory(target);
+      } else {
+        await vscode.workspace.fs.writeFile(target, new Uint8Array());
+      }
+    } catch {
+      void vscode.window.showErrorMessage(`无法创建 ${parsed.name}`);
+      return;
+    }
+    const opened = await this.load(this.cwd, parsed.name, {
+      revealHidden: parsed.name.startsWith('.'),
+      preview: parsed.directory,
+    });
+    if (!parsed.directory && opened) {
+      const entry = this.entries[this.index];
+      if (entry?.name === parsed.name && isFileKind(entry.kind)) {
+        await this.openFile(entry);
+      }
+    }
   }
 
   private async goWorkspaceRoot(): Promise<void> {
@@ -537,6 +594,20 @@ function displayPath(uri: vscode.Uri): string {
     }
   }
   return uri.scheme === 'file' ? uri.fsPath : uri.path;
+}
+
+function parseNewName(text: string): { name: string; directory: boolean } | undefined {
+  const trimmed = text.trim();
+  const directory = trimmed.endsWith('/');
+  const name = directory ? trimmed.replace(/\/+$/, '') : trimmed;
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    return undefined;
+  }
+  return { name, directory };
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof vscode.FileSystemError && error.code === 'FileNotFound';
 }
 
 function nonce(): string {

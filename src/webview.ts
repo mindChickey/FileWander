@@ -95,6 +95,7 @@ export function getWebviewHtml(nonce: string): string {
 <body>
   <div id="header">
     <div id="path"></div>
+    <button id="create" type="button" title="新建文件或目录">+</button>
     <button id="follow" type="button" title="跟随当前文件">⌖</button>
     <button id="root" type="button" title="回到项目主目录" disabled>⌂</button>
   </div>
@@ -103,6 +104,7 @@ export function getWebviewHtml(nonce: string): string {
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const pathEl = document.getElementById('path');
+    const createButton = document.getElementById('create');
     const followButton = document.getElementById('follow');
     const rootButton = document.getElementById('root');
     const noteEl = document.getElementById('note');
@@ -317,6 +319,10 @@ export function getWebviewHtml(nonce: string): string {
         }
         armPrefix(key);
       }
+    });
+
+    createButton.addEventListener('click', function () {
+      vscode.postMessage({ type: 'create' });
     });
 
     followButton.addEventListener('click', function () {
