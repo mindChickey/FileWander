@@ -21,15 +21,42 @@ export function getWebviewHtml(nonce: string): string {
       font-size: var(--vscode-font-size);
       user-select: none;
     }
-    #path {
+    #header {
       flex: none;
-      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 6px 4px 10px;
+      border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent);
+    }
+    #path {
+      flex: 1;
+      min-width: 0;
       font-size: 11px;
       opacity: 0.8;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent);
+    }
+    #root {
+      flex: none;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      line-height: 22px;
+      cursor: pointer;
+    }
+    #root:hover:not(:disabled) {
+      background: var(--vscode-toolbar-hoverBackground);
+    }
+    #root:disabled {
+      opacity: 0.35;
+      cursor: default;
     }
     #note {
       flex: none;
@@ -66,17 +93,21 @@ export function getWebviewHtml(nonce: string): string {
   </style>
 </head>
 <body>
-  <div id="path"></div>
+  <div id="header">
+    <div id="path"></div>
+    <button id="root" type="button" title="回到项目主目录" disabled>⌂</button>
+  </div>
   <div id="note" hidden></div>
   <div id="list" tabindex="0"></div>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const pathEl = document.getElementById('path');
+    const rootButton = document.getElementById('root');
     const noteEl = document.getElementById('note');
     const list = document.getElementById('list');
     const rowHeight = 22;
 
-    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '' };
+    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', canGoRoot: false };
     let prefix = '';
     let prefixTimer = 0;
     let prefixArmed = false;
@@ -115,6 +146,7 @@ export function getWebviewHtml(nonce: string): string {
       const hiddenMark = state.showHidden ? '  .*' : '';
       pathEl.textContent = (state.cwd || '') + hiddenMark;
       pathEl.title = state.cwd || '';
+      rootButton.disabled = !state.canGoRoot;
 
       if (state.error) {
         noteEl.hidden = false;
@@ -283,6 +315,13 @@ export function getWebviewHtml(nonce: string): string {
         }
         armPrefix(key);
       }
+    });
+
+    rootButton.addEventListener('click', function () {
+      if (rootButton.disabled) {
+        return;
+      }
+      vscode.postMessage({ type: 'workspaceRoot' });
     });
 
     vscode.postMessage({ type: 'ready' });

@@ -20,6 +20,7 @@ interface ViewState {
   entries: Listed[];
   index: number;
   showHidden: boolean;
+  canGoRoot: boolean;
   error?: string;
 }
 
@@ -135,7 +136,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       type === 'select' ||
       type === 'activate' ||
       type === 'toggleHidden' ||
-      type === 'jump'
+      type === 'jump' ||
+      type === 'workspaceRoot'
     ) {
       this.sidebarFocused = true;
     }
@@ -164,6 +166,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         break;
       case 'parent':
         await this.goParent();
+        break;
+      case 'workspaceRoot':
+        await this.goWorkspaceRoot();
         break;
       case 'select':
         if (typeof message.index === 'number') {
@@ -200,6 +205,20 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     if (preview) {
       this.schedulePreview();
     }
+  }
+
+  private workspaceRoot(): vscode.Uri | undefined {
+    return (
+      vscode.workspace.getWorkspaceFolder(this.cwd)?.uri ?? vscode.workspace.workspaceFolders?.[0]?.uri
+    );
+  }
+
+  private async goWorkspaceRoot(): Promise<void> {
+    const root = this.workspaceRoot();
+    if (!root || sameDirectory(this.cwd, root)) {
+      return;
+    }
+    await this.load(root, this.memory.get(root.toString()), { revealHidden: true, preview: true });
   }
 
   private async goParent(): Promise<void> {
@@ -457,12 +476,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private postState(): void {
+    const root = this.workspaceRoot();
     const state: ViewState = {
       type: 'state',
       cwd: displayPath(this.cwd),
       entries: this.entries,
       index: this.index,
       showHidden: this.showHidden,
+      canGoRoot: Boolean(root && !sameDirectory(this.cwd, root)),
       error: this.error,
     };
     this.pendingState = state;
@@ -470,6 +491,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       void this.view.webview.postMessage(state);
     }
   }
+}
+
+function sameDirectory(a: vscode.Uri, b: vscode.Uri): boolean {
+  return a.scheme === b.scheme && a.authority === b.authority && trimSlash(a.path) === trimSlash(b.path);
+}
+
+function trimSlash(path: string): string {
+  return path.length > 1 ? path.replace(/\/+$/, '') : path;
 }
 
 function isLocatable(uri: vscode.Uri): boolean {
