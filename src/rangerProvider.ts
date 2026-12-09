@@ -40,6 +40,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private loadToken = 0;
   private previewToken = 0;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
+  private scheduledPreview: string | undefined;
   private pendingState: ViewState | undefined;
   private cwd: vscode.Uri = vscode.Uri.file(os.homedir());
   private entries: Listed[] = [];
@@ -297,6 +298,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
     const token = this.previewToken;
     const uri = vscode.Uri.joinPath(this.cwd, entry.name);
+    this.scheduledPreview = uri.toString();
     this.keepSidebarFocus = true;
     this.previewTimer = setTimeout(() => {
       void this.previewFile(uri, token);
@@ -310,28 +312,97 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
     this.previewToken++;
     this.keepSidebarFocus = false;
+    this.scheduledPreview = undefined;
   }
 
-  private async previewFile(uri: vscode.Uri, token: number): Promise<void> {
+  private tabResource(tab: vscode.Tab): vscode.Uri | undefined {
+    const input = tab.input;
+    if (
+      input instanceof vscode.TabInputText ||
+      input instanceof vscode.TabInputCustom ||
+      input instanceof vscode.TabInputNotebook
+    ) {
+      return input.uri;
+    }
+    return undefined;
+  }
+
+  private findTab(key: string): vscode.Tab | undefined {
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        const resource = this.tabResource(tab);
+        if (resource?.toString() === key) {
+          return tab;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private findPreviewTab(): vscode.Tab | undefined {
+    const active = vscode.window.tabGroups.activeTabGroup.tabs.find((tab) => tab.isPreview);
+    if (active) {
+      return active;
+    }
+    for (const group of vscode.window.tabGroups.all) {
+      const found = group.tabs.find((tab) => tab.isPreview);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  }
+
+  private async openTransient(uri: vscode.Uri): Promise<boolean> {
     try {
-      await vscode.window.showTextDocument(uri, {
-        preview: true,
-        preserveFocus: true,
-      });
+      await vscode.commands.executeCommand('_workbench.open', uri, [
+        vscode.ViewColumn.Active,
+        { pinned: false, transient: true, preserveFocus: true },
+      ]);
+      return true;
     } catch {
+      return false;
+    }
+  }
+
+  private async reopenScheduledPreview(): Promise<void> {
+    const wanted = this.scheduledPreview;
+    if (!wanted) {
       return;
     }
-    if (token !== this.previewToken || !this.keepSidebarFocus) {
+    const preview = this.findPreviewTab();
+    if (!preview?.isPreview || this.tabResource(preview)?.toString() === wanted) {
       return;
     }
+    const existing = this.findTab(wanted);
+    if (existing && !existing.isPreview) {
+      return;
+    }
+    await this.openTransient(vscode.Uri.parse(wanted));
+  }
+
+  private async focusSidebar(): Promise<void> {
     try {
       await vscode.commands.executeCommand('wander.ranger.focus');
     } catch {
       return;
     }
-    if (token !== this.previewToken || !this.keepSidebarFocus) {
-      await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+  }
+
+  private async previewFile(uri: vscode.Uri, token: number): Promise<void> {
+    const key = uri.toString();
+    const existing = this.findTab(key);
+    if (existing && !existing.isPreview) {
+      return;
     }
+    if (!existing?.isPreview && !(await this.openTransient(uri))) {
+      return;
+    }
+    if (token !== this.previewToken || !this.keepSidebarFocus) {
+      await this.reopenScheduledPreview();
+      return;
+    }
+    await this.focusSidebar();
   }
 
   private async openFile(entry: Listed): Promise<void> {
