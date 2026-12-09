@@ -97,7 +97,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     }
     .match {
       font-weight: 700;
-      color: var(--vscode-list-highlightForeground);
+      color: #e8922a;
     }
     #query {
       flex: none;
@@ -518,25 +518,25 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         }
         return;
       }
-      if (key === 'ArrowUp' || key === 'k') {
+      if (key === 'ArrowUp' || key === 'k' || key === 'w') {
         event.preventDefault();
         clearG();
         vscode.postMessage({ type: 'move', delta: -1 });
         return;
       }
-      if (key === 'ArrowDown' || key === 'j') {
+      if (key === 'ArrowDown' || key === 'j' || key === 's') {
         event.preventDefault();
         clearG();
         vscode.postMessage({ type: 'move', delta: 1 });
         return;
       }
-      if (key === 'ArrowLeft' || key === 'h') {
+      if (key === 'ArrowLeft' || key === 'h' || key === 'a') {
         event.preventDefault();
         clearG();
         vscode.postMessage({ type: 'parent' });
         return;
       }
-      if (key === 'ArrowRight' || key === 'l' || key === 'Enter') {
+      if (key === 'ArrowRight' || key === 'l' || key === 'd' || key === 'Enter') {
         event.preventDefault();
         clearG();
         vscode.postMessage({ type: 'activate' });
