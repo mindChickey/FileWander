@@ -5,6 +5,7 @@ import {
   Listed,
   baseName,
   buildEntries,
+  followEntryName,
   indexForName,
   isDirKind,
   isFileKind,
@@ -55,6 +56,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private error: string | undefined;
   private readonly memory = new Map<string, string>();
   private readonly subscriptions: vscode.Disposable[] = [];
+  private suppressFollowUri: string | undefined;
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
@@ -78,6 +80,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
           this.view = undefined;
           this.ready = false;
         }
+      }),
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        void this.onActiveEditorChanged(editor);
       }),
     );
 
@@ -131,6 +136,45 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return undefined;
     }
     return { dir: uri.with({ path: dirPath }), name: baseName(uri.path) };
+  }
+
+  private async onActiveEditorChanged(editor: vscode.TextEditor | undefined): Promise<void> {
+    const uri = editor?.document.uri;
+    if (uri && uri.toString() === this.suppressFollowUri) {
+      this.suppressFollowUri = undefined;
+      return;
+    }
+    this.suppressFollowUri = undefined;
+    if (!uri || !isLocatable(uri)) {
+      return;
+    }
+    await this.followActiveFile(uri);
+  }
+
+  private async followActiveFile(uri: vscode.Uri): Promise<void> {
+    const name =
+      uri.scheme === this.cwd.scheme && uri.authority === this.cwd.authority
+        ? followEntryName(this.cwd.path, uri.path)
+        : '..';
+    if (name === '..' && isFsRoot(this.cwd.path)) {
+      return;
+    }
+    if (this.entries[this.index]?.name === name) {
+      return;
+    }
+    const hidden = name !== '..' && name.startsWith('.') && !this.showHidden;
+    if (hidden) {
+      this.cancelPreview();
+      await this.load(this.cwd, name, { revealHidden: true, selectOnlyIfPresent: true });
+      return;
+    }
+    const index = this.entries.findIndex((entry) => entry.name === name);
+    if (index < 0) {
+      return;
+    }
+    this.loadToken++;
+    this.cancelPreview();
+    this.setIndex(index, false);
   }
 
   private defaultDirectory(): vscode.Uri {
@@ -350,9 +394,11 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private async load(
     uri: vscode.Uri,
     selectName?: string,
-    options?: { revealHidden?: boolean; preview?: boolean },
+    options?: { revealHidden?: boolean; preview?: boolean; selectOnlyIfPresent?: boolean },
   ): Promise<boolean> {
-    this.cancelPreview();
+    if (!options?.selectOnlyIfPresent) {
+      this.cancelPreview();
+    }
     const showHidden = this.showHidden || Boolean(options?.revealHidden && selectName?.startsWith('.'));
     const token = ++this.loadToken;
     let listed: Listed[] = [];
@@ -374,6 +420,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       listed = isFsRoot(uri.path) ? [] : [{ name: '..', kind: 'parent' }];
     }
     if (token !== this.loadToken) {
+      return false;
+    }
+    if (
+      options?.selectOnlyIfPresent &&
+      (!selectName || !listed.some((entry) => entry.name === selectName))
+    ) {
       return false;
     }
     this.cancelPreview();
@@ -475,6 +527,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private async openTransient(uri: vscode.Uri): Promise<boolean> {
+    this.suppressFollowUri = uri.toString();
     try {
       await vscode.commands.executeCommand('_workbench.open', uri, [
         vscode.ViewColumn.Active,
@@ -482,6 +535,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       ]);
       return true;
     } catch {
+      if (this.suppressFollowUri === uri.toString()) {
+        this.suppressFollowUri = undefined;
+      }
       return false;
     }
   }
@@ -531,6 +587,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private async openFile(entry: Listed): Promise<void> {
     this.cancelPreview();
     const uri = vscode.Uri.joinPath(this.cwd, entry.name);
+    this.suppressFollowUri = uri.toString();
     try {
       await vscode.window.showTextDocument(uri, {
         preview: false,
@@ -538,6 +595,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       });
       await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     } catch {
+      if (this.suppressFollowUri === uri.toString()) {
+        this.suppressFollowUri = undefined;
+      }
       void vscode.window.showErrorMessage(`无法打开 ${entry.name}`);
     }
   }

@@ -134,3 +134,16 @@ export function baseName(path: string): string {
 export function isFsRoot(path: string): boolean {
   return parentPath(path) === undefined;
 }
+
+export function followEntryName(cwdPath: string, filePath: string): string {
+  const root = cwdPath.length > 1 ? cwdPath.replace(/\/+$/, '') : cwdPath;
+  const full = filePath.length > 1 ? filePath.replace(/\/+$/, '') : filePath;
+  const prefix = root === '/' ? '/' : root + '/';
+  if (!full.startsWith(prefix)) {
+    return '..';
+  }
+  const rest = full.slice(prefix.length);
+  const slash = rest.indexOf('/');
+  const name = slash < 0 ? rest : rest.slice(0, slash);
+  return name || '..';
+}
