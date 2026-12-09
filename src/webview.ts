@@ -58,6 +58,10 @@ export function getWebviewHtml(nonce: string): string {
       opacity: 0.35;
       cursor: default;
     }
+    #terminal {
+      font-size: 10px;
+      letter-spacing: -0.5px;
+    }
     #note {
       flex: none;
       padding: 6px 10px;
@@ -96,6 +100,7 @@ export function getWebviewHtml(nonce: string): string {
   <div id="header">
     <div id="path"></div>
     <button id="create" type="button" title="新建文件或目录">+</button>
+    <button id="terminal" type="button" title="在当前目录新建终端 (u)">&gt;_</button>
     <button id="follow" type="button" title="跟随当前文件">⌖</button>
     <button id="root" type="button" title="回到项目主目录" disabled>⌂</button>
   </div>
@@ -105,6 +110,7 @@ export function getWebviewHtml(nonce: string): string {
     const vscode = acquireVsCodeApi();
     const pathEl = document.getElementById('path');
     const createButton = document.getElementById('create');
+    const terminalButton = document.getElementById('terminal');
     const followButton = document.getElementById('follow');
     const rootButton = document.getElementById('root');
     const noteEl = document.getElementById('note');
@@ -311,6 +317,12 @@ export function getWebviewHtml(nonce: string): string {
         armPrefix('g');
         return;
       }
+      if (key === 'u' && !prefix) {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'terminal' });
+        return;
+      }
       if (key.length === 1 && key !== ' ') {
         event.preventDefault();
         if (prefixArmed) {
@@ -323,6 +335,10 @@ export function getWebviewHtml(nonce: string): string {
 
     createButton.addEventListener('click', function () {
       vscode.postMessage({ type: 'create' });
+    });
+
+    terminalButton.addEventListener('click', function () {
+      vscode.postMessage({ type: 'terminal' });
     });
 
     followButton.addEventListener('click', function () {

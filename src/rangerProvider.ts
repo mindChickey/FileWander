@@ -225,7 +225,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       type === 'jump' ||
       type === 'workspaceRoot' ||
       type === 'follow' ||
-      type === 'create'
+      type === 'create' ||
+      type === 'terminal'
     ) {
       this.sidebarFocused = true;
     }
@@ -263,6 +264,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         break;
       case 'create':
         await this.createEntry();
+        break;
+      case 'terminal':
+        this.openTerminal();
         break;
       case 'select':
         if (typeof message.index === 'number') {
@@ -358,6 +362,36 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         await this.openFile(entry);
       }
     }
+  }
+
+  private openTerminal(): void {
+    this.cancelPreview();
+    const terminal = vscode.window.createTerminal({
+      cwd: this.cwd,
+      location: vscode.TerminalLocation.Editor,
+    });
+    terminal.show(false);
+    this.focusTerminal(terminal);
+  }
+
+  private focusTerminal(terminal: vscode.Terminal): void {
+    const focus = () => {
+      void vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup').then(() => {
+        return vscode.commands.executeCommand('workbench.action.terminal.focus');
+      });
+    };
+    if (vscode.window.activeTerminal === terminal) {
+      setTimeout(focus, 0);
+      return;
+    }
+    const subscription = vscode.window.onDidChangeActiveTerminal((active) => {
+      if (active !== terminal) {
+        return;
+      }
+      subscription.dispose();
+      setTimeout(focus, 0);
+    });
+    this.subscriptions.push(subscription);
   }
 
   private async goWorkspaceRoot(): Promise<void> {
