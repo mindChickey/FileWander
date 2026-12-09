@@ -1,6 +1,7 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
 import { DirectoryListingProvider, directoryPreviewUri } from './directoryPreview';
+import { fuzzyMatch } from './fuzzy';
 import {
   Listed,
   baseName,
@@ -15,6 +16,11 @@ import {
 } from './listing';
 import { getWebviewHtml } from './webview';
 
+interface QueryMatch {
+  index: number;
+  positions: number[];
+}
+
 interface ViewState {
   type: 'state';
   cwd: string;
@@ -22,6 +28,8 @@ interface ViewState {
   index: number;
   showHidden: boolean;
   canGoRoot: boolean;
+  query: string;
+  matches: QueryMatch[] | null;
   error?: string;
 }
 
@@ -29,6 +37,9 @@ interface InboundMessage {
   type: string;
   delta?: number;
   index?: number;
+  text?: string;
+  seq?: number;
+  fromQuery?: boolean;
 }
 
 const PreviewDelayMs = 80;
@@ -66,6 +77,10 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private fsDirty = false;
   private disposed = false;
   private prefetched: { key: string; showHidden: boolean; read: Promise<[string, vscode.FileType][]> } | undefined;
+  private query = '';
+  private querySeq = 0;
+  private queryMiss = false;
+  private matches: QueryMatch[] | null = null;
 
   prefetch(): void {
     const located = this.activeFileLocation();
@@ -256,7 +271,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       type === 'workspaceRoot' ||
       type === 'follow' ||
       type === 'create' ||
-      type === 'terminal'
+      type === 'terminal' ||
+      type === 'query'
     ) {
       this.sidebarFocused = true;
     }
@@ -304,17 +320,111 @@ export class RangerProvider implements vscode.WebviewViewProvider {
           this.setIndex(message.index, true);
         }
         break;
-      case 'activate':
-        if (typeof message.index === 'number') {
-          this.setIndex(message.index, false);
-        }
-        await this.activate();
-        break;
       case 'toggleHidden':
         await this.toggleHidden();
         break;
+      case 'query':
+        this.onQuery(message.text ?? '', message.seq ?? 0);
+        break;
+      case 'activate': {
+        if (typeof message.index === 'number') {
+          this.setIndex(message.index, false);
+        }
+        if (message.fromQuery && this.query && this.queryMiss) {
+          break;
+        }
+        const entry = this.entries[this.index];
+        if (message.fromQuery) {
+          this.query = '';
+          this.queryMiss = false;
+          this.matches = null;
+          if (typeof message.seq === 'number') {
+            this.querySeq = message.seq;
+          }
+          if (this.pendingState) {
+            this.pendingState = { ...this.pendingState, query: '', matches: null };
+          }
+        }
+        await this.activate();
+        if (message.fromQuery && entry && isDirKind(entry.kind)) {
+          this.postFocusQuery();
+        }
+        break;
+      }
       default:
         break;
+    }
+  }
+
+  private onQuery(text: string, seq: number): void {
+    this.query = text;
+    this.querySeq = seq;
+    if (!text) {
+      this.queryMiss = false;
+      this.matches = null;
+      this.postFilter();
+      return;
+    }
+    const ranked = this.rank(text);
+    this.matches = ranked;
+    this.queryMiss = ranked.length === 0;
+    if (ranked.length > 0) {
+      this.setIndex(ranked[0].index, true);
+    }
+    this.postFilter();
+  }
+
+  private rank(text: string): QueryMatch[] {
+    const ranked: { index: number; positions: number[]; score: number }[] = [];
+    for (let index = 0; index < this.entries.length; index++) {
+      const hit = fuzzyMatch(text, this.entries[index].name);
+      if (!hit) {
+        continue;
+      }
+      ranked.push({ index, positions: hit.positions, score: hit.score });
+    }
+    ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+    return ranked.map(({ index, positions }) => ({ index, positions }));
+  }
+
+  private applyQueryToListing(): void {
+    if (!this.query) {
+      this.queryMiss = false;
+      this.matches = null;
+      return;
+    }
+    const ranked = this.rank(this.query);
+    this.matches = ranked;
+    this.queryMiss = ranked.length === 0;
+    if (ranked.length > 0 && !ranked.some((item) => item.index === this.index)) {
+      this.index = ranked[0].index;
+      this.remember();
+    }
+  }
+
+  private postFilter(): void {
+    if (this.pendingState) {
+      this.pendingState = {
+        ...this.pendingState,
+        query: this.query,
+        matches: this.matches,
+        index: this.index,
+      };
+    }
+    if (this.ready && this.view) {
+      void this.view.webview.postMessage({
+        type: 'filter',
+        seq: this.querySeq,
+        query: this.query,
+        matches: this.matches,
+        index: this.index,
+      });
+    }
+  }
+
+  private postFocusQuery(): void {
+    if (this.ready && this.view) {
+      void this.view.webview.postMessage({ type: 'focusQuery' });
     }
   }
 
@@ -603,6 +713,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       this.error = error;
       this.index = nextIndex;
       this.remember();
+      this.applyQueryToListing();
       this.postState();
       this.watchCwd(uri);
       if (options?.preview) {
@@ -816,6 +927,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       index: this.index,
       showHidden: this.showHidden,
       canGoRoot: Boolean(root && !sameDirectory(this.cwd, root)),
+      query: this.query,
+      matches: this.matches,
       error: this.error,
     };
     this.pendingState = state;

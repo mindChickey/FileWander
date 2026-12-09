@@ -70,6 +70,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     #list {
       position: relative;
       flex: 1;
+      min-height: 0;
       margin: 0;
       padding: 4px 0;
       overflow: auto;
@@ -94,6 +95,31 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       background: var(--vscode-list-activeSelectionBackground);
       color: var(--vscode-list-activeSelectionForeground);
     }
+    .match {
+      font-weight: 700;
+      color: var(--vscode-list-highlightForeground);
+    }
+    #query {
+      flex: none;
+      box-sizing: border-box;
+      width: calc(100% - 12px);
+      margin: 0 6px 6px;
+      padding: 3px 6px;
+      border: 1px solid var(--vscode-input-border, transparent);
+      border-radius: 2px;
+      background: var(--vscode-input-background);
+      color: var(--vscode-input-foreground);
+      font: inherit;
+      user-select: text;
+    }
+    #query::placeholder {
+      color: var(--vscode-input-placeholderForeground);
+    }
+    #query:focus {
+      outline: 1px solid var(--vscode-focusBorder);
+      outline-offset: -1px;
+      border-color: var(--vscode-focusBorder);
+    }
   </style>
 </head>
 <body>
@@ -106,6 +132,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
   </div>
   <div id="note" hidden></div>
   <div id="list" tabindex="0"></div>
+  <input id="query" type="text" spellcheck="false" autocomplete="off" placeholder="匹配文件名" aria-label="匹配文件名" />
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const pathEl = document.getElementById('path');
@@ -115,9 +142,17 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     const rootButton = document.getElementById('root');
     const noteEl = document.getElementById('note');
     const list = document.getElementById('list');
+    const queryInput = document.getElementById('query');
     const rowHeight = 22;
 
-    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', canGoRoot: false };
+    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', canGoRoot: false, query: '', matches: null };
+    let activeMatches = null;
+    let queryMode = false;
+    let retainQuery = false;
+    let querySeq = 0;
+    let appliedSeq = 0;
+    let armEnter = false;
+    let blurTimer = 0;
     let gTimer = 0;
 
     function label(entry) {
@@ -132,12 +167,67 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       return kind === 'parent' || kind === 'dir' || kind === 'symlinkDir';
     }
 
+    function suffix(entry) {
+      if (entry.kind === 'dir') return '/';
+      if (entry.kind === 'symlinkDir') return '/@';
+      if (entry.kind === 'symlinkFile') return '@';
+      return '';
+    }
+
+    function fillRow(row, entry, positions) {
+      if (!positions || positions.length === 0) {
+        row.textContent = label(entry);
+        return;
+      }
+      const marked = Object.create(null);
+      for (let i = 0; i < positions.length; i++) {
+        marked[positions[i]] = true;
+      }
+      const name = entry.name;
+      for (let i = 0; i < name.length; i++) {
+        const ch = name.charAt(i);
+        if (marked[i]) {
+          const mark = document.createElement('span');
+          mark.className = 'match';
+          mark.textContent = ch;
+          row.appendChild(mark);
+        } else {
+          row.appendChild(document.createTextNode(ch));
+        }
+      }
+      const extra = suffix(entry);
+      if (extra) {
+        row.appendChild(document.createTextNode(extra));
+      }
+    }
+
+    function visibleRows() {
+      if (!activeMatches) {
+        return state.entries.map(function (entry, index) {
+          return { entry: entry, index: index, positions: null };
+        });
+      }
+      const rows = [];
+      for (let i = 0; i < activeMatches.length; i++) {
+        const item = activeMatches[i];
+        const entry = state.entries[item.index];
+        if (entry) {
+          rows.push({ entry: entry, index: item.index, positions: item.positions });
+        }
+      }
+      return rows;
+    }
+
     function paintSelection() {
       const rows = list.children;
+      let selected = null;
       for (let i = 0; i < rows.length; i++) {
-        rows[i].classList.toggle('selected', i === state.index);
+        const on = Number(rows[i].dataset.index) === state.index;
+        rows[i].classList.toggle('selected', on);
+        if (on) {
+          selected = rows[i];
+        }
       }
-      const selected = rows[state.index];
       if (!selected) {
         return;
       }
@@ -156,9 +246,13 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       pathEl.title = state.cwd || '';
       rootButton.disabled = !state.canGoRoot;
 
+      const filtering = Array.isArray(activeMatches);
       if (state.error) {
         noteEl.hidden = false;
         noteEl.textContent = state.error;
+      } else if (filtering && activeMatches.length === 0) {
+        noteEl.hidden = false;
+        noteEl.textContent = '无匹配';
       } else if (state.entries.length === 0 || (state.entries.length === 1 && state.entries[0].kind === 'parent')) {
         noteEl.hidden = false;
         noteEl.textContent = '空目录';
@@ -168,21 +262,90 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       }
 
       const fragment = document.createDocumentFragment();
-      state.entries.forEach(function (entry, index) {
+      visibleRows().forEach(function (item) {
         const row = document.createElement('div');
-        row.className = 'row' + (isDir(entry.kind) ? ' dir' : '') + (index === state.index ? ' selected' : '');
-        row.textContent = label(entry);
-        row.title = entry.name;
+        row.className = 'row' + (isDir(item.entry.kind) ? ' dir' : '') + (item.index === state.index ? ' selected' : '');
+        row.dataset.index = String(item.index);
+        row.title = item.entry.name;
+        fillRow(row, item.entry, item.positions);
+        row.addEventListener('mousedown', function (event) {
+          if (document.activeElement === queryInput) {
+            event.preventDefault();
+          }
+        });
         row.addEventListener('click', function () {
-          vscode.postMessage({ type: 'select', index: index });
+          vscode.postMessage({ type: 'select', index: item.index });
         });
         row.addEventListener('dblclick', function () {
-          vscode.postMessage({ type: 'activate', index: index });
+          if (queryMode) {
+            submitQuery(item.index);
+            return;
+          }
+          vscode.postMessage({ type: 'activate', index: item.index });
         });
         fragment.appendChild(row);
       });
       list.replaceChildren(fragment);
-      list.scrollTop = state.index * rowHeight;
+      paintSelection();
+    }
+
+    function filterReady() {
+      return !queryInput.value || appliedSeq === querySeq;
+    }
+
+    function leaveQuery() {
+      const dirty = queryMode || queryInput.value || activeMatches;
+      queryMode = false;
+      armEnter = false;
+      queryInput.value = '';
+      activeMatches = null;
+      if (dirty) {
+        vscode.postMessage({ type: 'query', text: '', seq: ++querySeq });
+        render();
+      }
+      if (document.activeElement !== list) {
+        list.focus();
+      }
+    }
+
+    function submitQuery(index) {
+      if (queryInput.value && Array.isArray(activeMatches) && activeMatches.length === 0) {
+        return;
+      }
+      const entry = state.entries[typeof index === 'number' ? index : state.index];
+      const openingDir = !!(entry && isDir(entry.kind));
+      queryInput.value = '';
+      activeMatches = null;
+      armEnter = false;
+      const seq = ++querySeq;
+      queryMode = openingDir;
+      render();
+      const message = { type: 'activate', fromQuery: true, seq: seq };
+      if (typeof index === 'number') {
+        message.index = index;
+      }
+      vscode.postMessage(message);
+      if (openingDir) {
+        queryInput.focus();
+      }
+    }
+
+    function moveVisible(delta) {
+      const rows = list.children;
+      if (!rows.length) {
+        return;
+      }
+      let current = -1;
+      for (let i = 0; i < rows.length; i++) {
+        if (Number(rows[i].dataset.index) === state.index) {
+          current = i;
+          break;
+        }
+      }
+      const next = current < 0
+        ? (delta > 0 ? 0 : rows.length - 1)
+        : Math.max(0, Math.min(rows.length - 1, current + delta));
+      vscode.postMessage({ type: 'select', index: Number(rows[next].dataset.index) });
     }
 
     function pageSize() {
@@ -199,8 +362,27 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         return;
       }
       document.body.classList.add('focused');
-      list.focus();
+      if (queryMode || retainQuery) {
+        retainQuery = false;
+        queryMode = true;
+        queryInput.focus();
+        vscode.postMessage({ type: 'focus' });
+        return;
+      }
+      leaveQuery();
       vscode.postMessage({ type: 'focus' });
+    }
+
+    function applyHostMatches(matches, index) {
+      activeMatches = matches || null;
+      if (typeof index === 'number') {
+        state.index = index;
+      }
+      render();
+      if (armEnter && filterReady()) {
+        armEnter = false;
+        submitQuery();
+      }
     }
 
     window.addEventListener('message', function (event) {
@@ -212,23 +394,96 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         claimFocus();
         return;
       }
+      if (message.type === 'focusQuery') {
+        queryMode = true;
+        queryInput.value = '';
+        activeMatches = null;
+        armEnter = false;
+        render();
+        queryInput.focus();
+        return;
+      }
       if (message.type === 'cursor') {
         state.index = message.index;
         paintSelection();
         return;
       }
+      if (message.type === 'filter') {
+        if (message.seq !== querySeq) {
+          return;
+        }
+        appliedSeq = message.seq;
+        applyHostMatches(message.matches, message.index);
+        return;
+      }
       if (message.type === 'state' && message.entries) {
+        const typingAhead = document.activeElement === queryInput && queryInput.value !== (message.query || '');
         state = message;
+        if (typingAhead) {
+          activeMatches = null;
+          vscode.postMessage({ type: 'query', text: queryInput.value, seq: ++querySeq });
+        } else {
+          if (document.activeElement !== queryInput) {
+            queryInput.value = message.query || '';
+          }
+          activeMatches = message.matches || null;
+          if (!queryInput.value) {
+            appliedSeq = querySeq;
+          }
+        }
         render();
       }
     });
 
     window.addEventListener('focus', function () {
+      clearTimeout(blurTimer);
+      blurTimer = 0;
       claimFocus();
     });
     window.addEventListener('blur', function () {
       document.body.classList.remove('focused');
       vscode.postMessage({ type: 'blur' });
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(function () {
+        blurTimer = 0;
+        if (document.hasFocus()) {
+          return;
+        }
+        if (!queryMode && !queryInput.value && !activeMatches) {
+          return;
+        }
+        queryMode = false;
+        armEnter = false;
+        queryInput.value = '';
+        activeMatches = null;
+        vscode.postMessage({ type: 'query', text: '', seq: ++querySeq });
+        render();
+      }, 400);
+    });
+
+    list.addEventListener('focus', function () {
+      if (queryMode || queryInput.value || activeMatches) {
+        leaveQuery();
+      }
+    });
+
+    queryInput.addEventListener('mousedown', function () {
+      retainQuery = true;
+      setTimeout(function () {
+        retainQuery = false;
+      }, 0);
+    });
+
+    queryInput.addEventListener('focus', function () {
+      queryMode = true;
+      document.body.classList.add('focused');
+      vscode.postMessage({ type: 'focus' });
+    });
+
+    queryInput.addEventListener('input', function () {
+      queryMode = true;
+      armEnter = false;
+      vscode.postMessage({ type: 'query', text: queryInput.value, seq: ++querySeq });
     });
 
     document.addEventListener('keydown', function (event) {
@@ -236,6 +491,33 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         return;
       }
       const key = event.key;
+      if (event.target === queryInput) {
+        if (key === 'Escape') {
+          event.preventDefault();
+          leaveQuery();
+          return;
+        }
+        if (key === 'Enter') {
+          event.preventDefault();
+          if (!filterReady()) {
+            armEnter = true;
+            return;
+          }
+          submitQuery();
+          return;
+        }
+        if (key === 'ArrowUp') {
+          event.preventDefault();
+          moveVisible(-1);
+          return;
+        }
+        if (key === 'ArrowDown') {
+          event.preventDefault();
+          moveVisible(1);
+          return;
+        }
+        return;
+      }
       if (key === 'ArrowUp' || key === 'k') {
         event.preventDefault();
         clearG();
@@ -305,6 +587,12 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         clearG();
         vscode.postMessage({ type: 'terminal' });
         return;
+      }
+      if (key === 'i') {
+        event.preventDefault();
+        clearG();
+        queryMode = true;
+        queryInput.focus();
       }
     });
 
