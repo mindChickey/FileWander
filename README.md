@@ -1,4 +1,4 @@
-# Wander
+# FileWander
 
 侧边栏里的当前目录列表，按键方式接近 ranger。编辑器负责预览。
 

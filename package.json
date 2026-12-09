@@ -1,9 +1,9 @@
 {
-  "name": "wander",
-  "displayName": "Wander",
+  "name": "filewander",
+  "displayName": "FileWander",
   "description": "在侧边栏用方向键按 ranger 的方式浏览当前目录。",
   "version": "0.1.0",
-  "publisher": "wander",
+  "publisher": "filewander",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
@@ -12,25 +12,25 @@
     "Other"
   ],
   "activationEvents": [
-    "onView:wander.ranger"
+    "onView:filewander.ranger"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "wander",
-          "title": "Wander",
+          "id": "filewander",
+          "title": "FileWander",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "wander": [
+      "filewander": [
         {
           "type": "webview",
-          "id": "wander.ranger",
-          "name": "Wander"
+          "id": "filewander.ranger",
+          "name": "FileWander"
         }
       ]
     }

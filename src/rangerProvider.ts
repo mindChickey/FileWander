@@ -34,7 +34,7 @@ interface InboundMessage {
 const PreviewDelayMs = 80;
 
 export class RangerProvider implements vscode.WebviewViewProvider {
-  public static readonly viewType = 'wander.ranger';
+  public static readonly viewType = 'filewander.ranger';
 
   constructor(private readonly listings: DirectoryListingProvider) {}
 
@@ -504,7 +504,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   private async focusSidebar(): Promise<void> {
     try {
-      await vscode.commands.executeCommand('wander.ranger.focus');
+      await vscode.commands.executeCommand('filewander.ranger.focus');
     } catch {
       return;
     }
