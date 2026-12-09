@@ -59,6 +59,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private loadToken = 0;
   private previewToken = 0;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
+  private previewQueue: Promise<void> = Promise.resolve();
   private scheduledPreview: string | undefined;
   private pendingState: ViewState | undefined;
   private cwd: vscode.Uri = vscode.Uri.file(os.homedir());
@@ -761,7 +762,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.scheduledPreview = uri.toString();
     this.keepSidebarFocus = true;
     this.previewTimer = setTimeout(() => {
-      void this.previewFile(uri, token);
+      this.previewQueue = this.previewQueue.then(() => this.previewFile(uri, token)).catch(() => undefined);
     }, PreviewDelayMs);
   }
 
@@ -787,16 +788,30 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  private findTab(key: string): vscode.Tab | undefined {
+  private findTab(uri: vscode.Uri): vscode.Tab | undefined {
+    let preview: vscode.Tab | undefined;
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
-        const resource = this.tabResource(tab);
-        if (resource?.toString() === key) {
+        if (!this.sameResource(this.tabResource(tab), uri)) {
+          continue;
+        }
+        if (this.isFixedTab(tab)) {
           return tab;
         }
+        preview ??= tab;
       }
     }
-    return undefined;
+    return preview;
+  }
+
+  private findFixedTab(uri: vscode.Uri): vscode.Tab | undefined {
+    const tab = this.findTab(uri);
+    return tab && this.isFixedTab(tab) ? tab : undefined;
+  }
+
+  // A kept-open tab stays fixed. The pin icon counts too, even if the tab is still italic.
+  private isFixedTab(tab: vscode.Tab): boolean {
+    return !tab.isPreview || tab.isPinned;
   }
 
   private findPreviewTab(): vscode.Tab | undefined {
@@ -813,12 +828,44 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  private async openTransient(uri: vscode.Uri): Promise<boolean> {
+  private groupOf(tab: vscode.Tab | undefined): vscode.TabGroup | undefined {
+    if (!tab) {
+      return undefined;
+    }
+    return vscode.window.tabGroups.all.find((group) => group.tabs.includes(tab));
+  }
+
+  private isShowing(tab: vscode.Tab): boolean {
+    return Boolean(this.groupOf(tab)?.isActive && tab.isActive);
+  }
+
+  // `_workbench.open` counts columns from 0. `TabGroup.viewColumn` is a `ViewColumn`, which starts at 1.
+  private workbenchColumn(group: vscode.TabGroup | undefined): number {
+    if (!group || group.isActive) {
+      return vscode.ViewColumn.Active;
+    }
+    const column = group.viewColumn;
+    if (column >= vscode.ViewColumn.One) {
+      return column - 1;
+    }
+    return vscode.ViewColumn.Active;
+  }
+
+  private async openEditor(
+    uri: vscode.Uri,
+    group: vscode.TabGroup | undefined,
+    options: { pinned: boolean; transient?: boolean; inactive?: boolean },
+  ): Promise<boolean> {
     this.suppressFollowUri = uri.toString();
     try {
       await vscode.commands.executeCommand('_workbench.open', uri, [
-        vscode.ViewColumn.Active,
-        { pinned: false, transient: true, preserveFocus: true },
+        this.workbenchColumn(group),
+        {
+          pinned: options.pinned,
+          preserveFocus: true,
+          ...(options.inactive ? { inactive: true } : {}),
+          ...(options.transient ? { transient: true } : {}),
+        },
       ]);
       return true;
     } catch {
@@ -829,20 +876,76 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  private fixedTabUris(): vscode.Uri[] {
+    const uris: vscode.Uri[] = [];
+    const seen = new Set<string>();
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (!this.isFixedTab(tab)) {
+          continue;
+        }
+        const resource = this.tabResource(tab);
+        if (!resource) {
+          continue;
+        }
+        const key = this.resourceKey(resource);
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        uris.push(resource);
+      }
+    }
+    return uris;
+  }
+
+  private async restoreFixedTabs(uris: readonly vscode.Uri[]): Promise<void> {
+    for (const uri of uris) {
+      const tab = this.findFixedTab(uri);
+      if (tab && !tab.isPreview) {
+        continue;
+      }
+      await this.openEditor(uri, tab ? this.groupOf(tab) : undefined, { pinned: true, inactive: true });
+    }
+  }
+
+  private previewShows(uri: vscode.Uri): boolean {
+    const preview = this.findPreviewTab();
+    return Boolean(preview && this.sameResource(this.tabResource(preview), uri) && this.isShowing(preview));
+  }
+
+  private async showPreview(uri: vscode.Uri): Promise<boolean> {
+    const fixed = this.fixedTabUris();
+    const fixedTab = this.findFixedTab(uri);
+    if (fixedTab) {
+      if (!this.isShowing(fixedTab) && !(await this.openEditor(uri, this.groupOf(fixedTab), { pinned: true }))) {
+        return false;
+      }
+      await this.restoreFixedTabs(fixed);
+      this.suppressFollowUri = uri.toString();
+      return true;
+    }
+    const openPreview = () => this.openEditor(uri, this.groupOf(this.findPreviewTab()), { pinned: false, transient: true });
+    if (!(await openPreview())) {
+      return false;
+    }
+    await this.restoreFixedTabs(fixed);
+    if (!this.previewShows(uri)) {
+      if (!(await openPreview())) {
+        return false;
+      }
+      await this.restoreFixedTabs(fixed);
+    }
+    this.suppressFollowUri = uri.toString();
+    return true;
+  }
+
   private async reopenScheduledPreview(): Promise<void> {
     const wanted = this.scheduledPreview;
     if (!wanted) {
       return;
     }
-    const preview = this.findPreviewTab();
-    if (!preview?.isPreview || this.tabResource(preview)?.toString() === wanted) {
-      return;
-    }
-    const existing = this.findTab(wanted);
-    if (existing && !existing.isPreview) {
-      return;
-    }
-    await this.openTransient(vscode.Uri.parse(wanted));
+    await this.showPreview(vscode.Uri.parse(wanted));
   }
 
   private claimInitialFocus(): void {
@@ -874,12 +977,10 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private async previewFile(uri: vscode.Uri, token: number): Promise<void> {
-    const key = uri.toString();
-    const existing = this.findTab(key);
-    if (existing && !existing.isPreview) {
+    if (token !== this.previewToken || !this.keepSidebarFocus) {
       return;
     }
-    if (!existing?.isPreview && !(await this.openTransient(uri))) {
+    if (!(await this.showPreview(uri))) {
       return;
     }
     if (token !== this.previewToken || !this.keepSidebarFocus) {
@@ -889,6 +990,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     if (!this.sidebarFocused) {
       await this.focusSidebar();
     }
+  }
+
+  private sameResource(resource: vscode.Uri | undefined, uri: vscode.Uri): boolean {
+    return Boolean(resource && this.resourceKey(resource) === this.resourceKey(uri));
+  }
+
+  private resourceKey(uri: vscode.Uri): string {
+    return `${uri.scheme}\0${uri.authority}\0${uri.path}`;
   }
 
   private async openFile(entry: Listed): Promise<void> {
