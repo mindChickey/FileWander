@@ -11,6 +11,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(RangerProvider.viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
+    provider,
   );
 }
 

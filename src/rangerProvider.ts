@@ -33,6 +33,7 @@ interface InboundMessage {
 }
 
 const PreviewDelayMs = 80;
+const RefreshDelayMs = 120;
 
 export class RangerProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'filewander.ranger';
@@ -57,6 +58,13 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private readonly memory = new Map<string, string>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private suppressFollowUri: string | undefined;
+  private watcher: vscode.Disposable | undefined;
+  private watchedKey: string | undefined;
+  private watchedUri: vscode.Uri | undefined;
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private loadingDepth = 0;
+  private fsDirty = false;
+  private disposed = false;
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
@@ -79,6 +87,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         if (this.view === webviewView) {
           this.view = undefined;
           this.ready = false;
+          this.disposeWatcher();
         }
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
@@ -91,11 +100,29 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  dispose(): void {
+    this.disposed = true;
+    this.disposeSubscriptions();
+  }
+
   private disposeSubscriptions(): void {
+    this.disposeWatcher();
     for (const subscription of this.subscriptions) {
       subscription.dispose();
     }
     this.subscriptions.length = 0;
+  }
+
+  private disposeWatcher(): void {
+    this.watcher?.dispose();
+    this.watcher = undefined;
+    this.watchedKey = undefined;
+    this.watchedUri = undefined;
+    this.fsDirty = false;
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = undefined;
+    }
   }
 
   private queueReveal(): void {
@@ -391,55 +418,154 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  private watchCwd(uri: vscode.Uri): void {
+    if (this.disposed || !this.view) {
+      return;
+    }
+    const key = directoryKey(uri);
+    if (this.watcher && this.watchedKey === key) {
+      return;
+    }
+    this.watcher?.dispose();
+    this.watcher = undefined;
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = undefined;
+    }
+    this.fsDirty = false;
+    const base = uri.with({ path: trimSlash(uri.path) });
+    this.watchedKey = key;
+    this.watchedUri = base;
+    const listen = (changed: vscode.Uri) => {
+      this.noteListingEvent(changed);
+    };
+    const disposables: vscode.Disposable[] = [];
+    for (const pattern of ['*', '.*']) {
+      const watcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(base, pattern),
+        false,
+        true,
+        false,
+      );
+      disposables.push(watcher, watcher.onDidCreate(listen), watcher.onDidDelete(listen));
+    }
+    this.watcher = vscode.Disposable.from(...disposables);
+  }
+
+  private noteListingEvent(target: vscode.Uri): void {
+    if (!this.watchedUri || !isImmediateChild(this.watchedUri, target)) {
+      return;
+    }
+    if (this.loadingDepth > 0) {
+      this.fsDirty = true;
+      return;
+    }
+    this.scheduleRefresh();
+  }
+
+  private scheduleRefresh(): void {
+    if (this.disposed || !this.view) {
+      return;
+    }
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+    }
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined;
+      void this.refreshFromWatcher();
+    }, RefreshDelayMs);
+  }
+
+  private async refreshFromWatcher(): Promise<void> {
+    if (this.disposed || !this.view || !this.watcher) {
+      return;
+    }
+    if (this.loadingDepth > 0) {
+      this.fsDirty = true;
+      return;
+    }
+    const selectName = this.entries[this.index]?.name;
+    await this.load(this.cwd, selectName, { quiet: true });
+  }
+
   private async load(
     uri: vscode.Uri,
     selectName?: string,
-    options?: { revealHidden?: boolean; preview?: boolean; selectOnlyIfPresent?: boolean },
+    options?: { revealHidden?: boolean; preview?: boolean; selectOnlyIfPresent?: boolean; quiet?: boolean },
   ): Promise<boolean> {
-    if (!options?.selectOnlyIfPresent) {
+    const quiet = options?.quiet === true;
+    if (!quiet && !options?.selectOnlyIfPresent) {
       this.cancelPreview();
     }
-    const showHidden = this.showHidden || Boolean(options?.revealHidden && selectName?.startsWith('.'));
-    const token = ++this.loadToken;
-    let listed: Listed[] = [];
-    let error: string | undefined;
+    this.loadingDepth++;
     try {
-      const raw = await vscode.workspace.fs.readDirectory(uri);
-      if (token !== this.loadToken) {
+      if (this.disposed) {
         return false;
       }
-      listed = buildEntries(
-        raw.map(([name, type]) => ({ name, type })),
-        { showHidden, includeParent: !isFsRoot(uri.path) },
-      );
-    } catch {
-      if (token !== this.loadToken) {
+      this.watchCwd(uri);
+      const showHidden = this.showHidden || Boolean(options?.revealHidden && selectName?.startsWith('.'));
+      const token = ++this.loadToken;
+      let listed: Listed[] = [];
+      let error: string | undefined;
+      try {
+        const raw = await vscode.workspace.fs.readDirectory(uri);
+        if (this.disposed || token !== this.loadToken) {
+          return false;
+        }
+        listed = buildEntries(
+          raw.map(([name, type]) => ({ name, type })),
+          { showHidden, includeParent: !isFsRoot(uri.path) },
+        );
+      } catch {
+        if (this.disposed || token !== this.loadToken) {
+          return false;
+        }
+        error = '无法读取此目录';
+        listed = isFsRoot(uri.path) ? [] : [{ name: '..', kind: 'parent' }];
+      }
+      if (this.disposed || token !== this.loadToken) {
         return false;
       }
-      error = '无法读取此目录';
-      listed = isFsRoot(uri.path) ? [] : [{ name: '..', kind: 'parent' }];
+      if (
+        options?.selectOnlyIfPresent &&
+        (!selectName || !listed.some((entry) => entry.name === selectName))
+      ) {
+        return false;
+      }
+      const applyName =
+        quiet && sameDirectory(this.cwd, uri) ? (this.entries[this.index]?.name ?? selectName) : selectName;
+      const nextIndex = indexForName(listed, applyName);
+      const unchanged =
+        sameDirectory(this.cwd, uri) &&
+        this.showHidden === showHidden &&
+        this.error === error &&
+        this.index === nextIndex &&
+        sameListing(this.entries, listed);
+      if (quiet && unchanged) {
+        return true;
+      }
+      const selectionKept = applyName !== undefined && listed[nextIndex]?.name === applyName;
+      if (!quiet || !selectionKept) {
+        this.cancelPreview();
+      }
+      this.showHidden = showHidden;
+      this.cwd = uri;
+      this.entries = listed;
+      this.error = error;
+      this.index = nextIndex;
+      this.remember();
+      this.postState();
+      if (options?.preview) {
+        this.schedulePreview();
+      }
+      return true;
+    } finally {
+      this.loadingDepth--;
+      if (this.loadingDepth === 0 && this.fsDirty && !this.disposed) {
+        this.fsDirty = false;
+        this.scheduleRefresh();
+      }
     }
-    if (token !== this.loadToken) {
-      return false;
-    }
-    if (
-      options?.selectOnlyIfPresent &&
-      (!selectName || !listed.some((entry) => entry.name === selectName))
-    ) {
-      return false;
-    }
-    this.cancelPreview();
-    this.showHidden = showHidden;
-    this.cwd = uri;
-    this.entries = listed;
-    this.error = error;
-    this.index = indexForName(listed, selectName);
-    this.remember();
-    this.postState();
-    if (options?.preview) {
-      this.schedulePreview();
-    }
-    return true;
   }
 
   private remember(): void {
@@ -631,6 +757,30 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
 function sameDirectory(a: vscode.Uri, b: vscode.Uri): boolean {
   return a.scheme === b.scheme && a.authority === b.authority && trimSlash(a.path) === trimSlash(b.path);
+}
+
+function directoryKey(uri: vscode.Uri): string {
+  return `${uri.scheme}\0${uri.authority}\0${trimSlash(uri.path)}`;
+}
+
+function isImmediateChild(dir: vscode.Uri, target: vscode.Uri): boolean {
+  if (target.scheme !== dir.scheme || target.authority !== dir.authority) {
+    return false;
+  }
+  const parent = parentPath(target.path);
+  return parent !== undefined && trimSlash(parent) === trimSlash(dir.path);
+}
+
+function sameListing(a: Listed[], b: Listed[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].name !== b[i].name || a[i].kind !== b[i].kind) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function trimSlash(path: string): string {
