@@ -104,18 +104,33 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  private async revealActiveFile(): Promise<void> {
-    this.cancelPreview();
-    const uri = vscode.window.activeTextEditor?.document.uri;
-    if (uri && isLocatable(uri)) {
-      const dirPath = parentPath(uri.path);
-      if (dirPath) {
-        const name = baseName(uri.path);
-        await this.load(uri.with({ path: dirPath }), name, { revealHidden: true });
+  private async revealActiveFile(options?: { fallback?: boolean }): Promise<void> {
+    const located = this.activeFileLocation();
+    if (located) {
+      if (sameDirectory(this.cwd, located.dir) && this.entries[this.index]?.name === located.name) {
         return;
       }
+      this.cancelPreview();
+      await this.load(located.dir, located.name, { revealHidden: true });
+      return;
     }
+    if (options?.fallback === false) {
+      return;
+    }
+    this.cancelPreview();
     await this.load(this.defaultDirectory());
+  }
+
+  private activeFileLocation(): { dir: vscode.Uri; name: string } | undefined {
+    const uri = vscode.window.activeTextEditor?.document.uri;
+    if (!uri || !isLocatable(uri)) {
+      return undefined;
+    }
+    const dirPath = parentPath(uri.path);
+    if (!dirPath) {
+      return undefined;
+    }
+    return { dir: uri.with({ path: dirPath }), name: baseName(uri.path) };
   }
 
   private defaultDirectory(): vscode.Uri {
@@ -137,7 +152,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       type === 'activate' ||
       type === 'toggleHidden' ||
       type === 'jump' ||
-      type === 'workspaceRoot'
+      type === 'workspaceRoot' ||
+      type === 'follow'
     ) {
       this.sidebarFocused = true;
     }
@@ -169,6 +185,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         break;
       case 'workspaceRoot':
         await this.goWorkspaceRoot();
+        break;
+      case 'follow':
+        await this.revealActiveFile({ fallback: false });
         break;
       case 'select':
         if (typeof message.index === 'number') {

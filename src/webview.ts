@@ -38,7 +38,7 @@ export function getWebviewHtml(nonce: string): string {
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #root {
+    #header button {
       flex: none;
       width: 22px;
       height: 22px;
@@ -51,10 +51,10 @@ export function getWebviewHtml(nonce: string): string {
       line-height: 22px;
       cursor: pointer;
     }
-    #root:hover:not(:disabled) {
+    #header button:hover:not(:disabled) {
       background: var(--vscode-toolbar-hoverBackground);
     }
-    #root:disabled {
+    #header button:disabled {
       opacity: 0.35;
       cursor: default;
     }
@@ -95,6 +95,7 @@ export function getWebviewHtml(nonce: string): string {
 <body>
   <div id="header">
     <div id="path"></div>
+    <button id="follow" type="button" title="跟随当前文件">⌖</button>
     <button id="root" type="button" title="回到项目主目录" disabled>⌂</button>
   </div>
   <div id="note" hidden></div>
@@ -102,6 +103,7 @@ export function getWebviewHtml(nonce: string): string {
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const pathEl = document.getElementById('path');
+    const followButton = document.getElementById('follow');
     const rootButton = document.getElementById('root');
     const noteEl = document.getElementById('note');
     const list = document.getElementById('list');
@@ -315,6 +317,10 @@ export function getWebviewHtml(nonce: string): string {
         }
         armPrefix(key);
       }
+    });
+
+    followButton.addEventListener('click', function () {
+      vscode.postMessage({ type: 'follow' });
     });
 
     rootButton.addEventListener('click', function () {
