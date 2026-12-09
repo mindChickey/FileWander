@@ -60,7 +60,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private previewToken = 0;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
   private previewQueue: Promise<void> = Promise.resolve();
-  private scheduledPreview: string | undefined;
   private pendingState: ViewState | undefined;
   private cwd: vscode.Uri = vscode.Uri.file(os.homedir());
   private entries: Listed[] = [];
@@ -759,7 +758,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     const token = this.previewToken;
-    this.scheduledPreview = uri.toString();
     this.keepSidebarFocus = true;
     this.previewTimer = setTimeout(() => {
       this.previewQueue = this.previewQueue.then(() => this.previewFile(uri, token)).catch(() => undefined);
@@ -773,7 +771,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
     this.previewToken++;
     this.keepSidebarFocus = false;
-    this.scheduledPreview = undefined;
   }
 
   private tabResource(tab: vscode.Tab): vscode.Uri | undefined {
@@ -786,6 +783,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return input.uri;
     }
     return undefined;
+  }
+
+  private sameResource(resource: vscode.Uri | undefined, uri: vscode.Uri): boolean {
+    return Boolean(resource && this.resourceKey(resource) === this.resourceKey(uri));
+  }
+
+  private resourceKey(uri: vscode.Uri): string {
+    return `${uri.scheme}\0${uri.authority}\0${uri.path}`;
   }
 
   private findTab(uri: vscode.Uri): vscode.Tab | undefined {
@@ -909,43 +914,24 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private previewShows(uri: vscode.Uri): boolean {
-    const preview = this.findPreviewTab();
-    return Boolean(preview && this.sameResource(this.tabResource(preview), uri) && this.isShowing(preview));
-  }
-
   private async showPreview(uri: vscode.Uri): Promise<boolean> {
     const fixed = this.fixedTabUris();
     const fixedTab = this.findFixedTab(uri);
+    const preview = this.findPreviewTab();
+    let opened: boolean;
     if (fixedTab) {
-      if (!this.isShowing(fixedTab) && !(await this.openEditor(uri, this.groupOf(fixedTab), { pinned: true }))) {
-        return false;
-      }
-      await this.restoreFixedTabs(fixed);
-      this.suppressFollowUri = uri.toString();
-      return true;
+      opened = this.isShowing(fixedTab) || (await this.openEditor(uri, this.groupOf(fixedTab), { pinned: true }));
+    } else if (preview) {
+      opened = await this.openEditor(uri, this.groupOf(preview), { pinned: false, transient: true });
+    } else {
+      opened = await this.openEditor(uri, undefined, { pinned: false, transient: true });
     }
-    const openPreview = () => this.openEditor(uri, this.groupOf(this.findPreviewTab()), { pinned: false, transient: true });
-    if (!(await openPreview())) {
+    if (!opened) {
       return false;
     }
     await this.restoreFixedTabs(fixed);
-    if (!this.previewShows(uri)) {
-      if (!(await openPreview())) {
-        return false;
-      }
-      await this.restoreFixedTabs(fixed);
-    }
     this.suppressFollowUri = uri.toString();
     return true;
-  }
-
-  private async reopenScheduledPreview(): Promise<void> {
-    const wanted = this.scheduledPreview;
-    if (!wanted) {
-      return;
-    }
-    await this.showPreview(vscode.Uri.parse(wanted));
   }
 
   private claimInitialFocus(): void {
@@ -984,20 +970,11 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     if (token !== this.previewToken || !this.keepSidebarFocus) {
-      await this.reopenScheduledPreview();
       return;
     }
     if (!this.sidebarFocused) {
       await this.focusSidebar();
     }
-  }
-
-  private sameResource(resource: vscode.Uri | undefined, uri: vscode.Uri): boolean {
-    return Boolean(resource && this.resourceKey(resource) === this.resourceKey(uri));
-  }
-
-  private resourceKey(uri: vscode.Uri): string {
-    return `${uri.scheme}\0${uri.authority}\0${uri.path}`;
   }
 
   private async openFile(entry: Listed): Promise<void> {
