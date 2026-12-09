@@ -40,6 +40,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private ready = false;
   private keepSidebarFocus = false;
+  private sidebarFocused = false;
   private revealQueued = false;
   private loadToken = 0;
   private previewToken = 0;
@@ -120,8 +121,32 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
   }
 
+  private noteSidebarFocus(type: string): void {
+    if (type === 'blur') {
+      this.sidebarFocused = false;
+      return;
+    }
+    if (
+      type === 'focus' ||
+      type === 'move' ||
+      type === 'home' ||
+      type === 'end' ||
+      type === 'parent' ||
+      type === 'select' ||
+      type === 'activate' ||
+      type === 'toggleHidden' ||
+      type === 'jump'
+    ) {
+      this.sidebarFocused = true;
+    }
+  }
+
   private async onMessage(message: InboundMessage): Promise<void> {
+    this.noteSidebarFocus(message.type);
     switch (message.type) {
+      case 'focus':
+      case 'blur':
+        break;
       case 'ready':
         this.ready = true;
         if (this.pendingState && this.view) {
@@ -171,7 +196,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     const next = Math.max(0, Math.min(this.entries.length - 1, index));
     this.index = next;
     this.remember();
-    this.postState();
+    this.postCursor();
     if (preview) {
       this.schedulePreview();
     }
@@ -403,7 +428,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       await this.reopenScheduledPreview();
       return;
     }
-    await this.focusSidebar();
+    if (!this.sidebarFocused) {
+      await this.focusSidebar();
+    }
   }
 
   private async openFile(entry: Listed): Promise<void> {
@@ -417,6 +444,15 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     } catch {
       void vscode.window.showErrorMessage(`无法打开 ${entry.name}`);
+    }
+  }
+
+  private postCursor(): void {
+    if (this.pendingState) {
+      this.pendingState = { ...this.pendingState, index: this.index };
+    }
+    if (this.ready && this.view) {
+      void this.view.webview.postMessage({ type: 'cursor', index: this.index });
     }
   }
 

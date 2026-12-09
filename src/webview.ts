@@ -93,6 +93,24 @@ export function getWebviewHtml(nonce: string): string {
       return kind === 'parent' || kind === 'dir' || kind === 'symlinkDir';
     }
 
+    function paintSelection() {
+      const rows = list.children;
+      for (let i = 0; i < rows.length; i++) {
+        rows[i].classList.toggle('selected', i === state.index);
+      }
+      const selected = rows[state.index];
+      if (!selected) {
+        return;
+      }
+      const top = selected.offsetTop;
+      const bottom = top + selected.offsetHeight;
+      if (top < list.scrollTop) {
+        list.scrollTop = top;
+      } else if (bottom > list.scrollTop + list.clientHeight) {
+        list.scrollTop = bottom - list.clientHeight;
+      }
+    }
+
     function render() {
       const hiddenMark = state.showHidden ? '  .*' : '';
       pathEl.textContent = (state.cwd || '') + hiddenMark;
@@ -124,17 +142,7 @@ export function getWebviewHtml(nonce: string): string {
         fragment.appendChild(row);
       });
       list.replaceChildren(fragment);
-
-      const selected = list.querySelector('.selected');
-      if (selected) {
-        const top = selected.offsetTop;
-        const bottom = top + selected.offsetHeight;
-        if (top < list.scrollTop) {
-          list.scrollTop = top;
-        } else if (bottom > list.scrollTop + list.clientHeight) {
-          list.scrollTop = bottom - list.clientHeight;
-        }
-      }
+      list.scrollTop = state.index * rowHeight;
     }
 
     function pageSize() {
@@ -174,7 +182,15 @@ export function getWebviewHtml(nonce: string): string {
 
     window.addEventListener('message', function (event) {
       const message = event.data;
-      if (message && message.type === 'state' && message.entries) {
+      if (!message) {
+        return;
+      }
+      if (message.type === 'cursor') {
+        state.index = message.index;
+        paintSelection();
+        return;
+      }
+      if (message.type === 'state' && message.entries) {
         state = message;
         render();
       }
@@ -183,9 +199,11 @@ export function getWebviewHtml(nonce: string): string {
     window.addEventListener('focus', function () {
       document.body.classList.add('focused');
       list.focus();
+      vscode.postMessage({ type: 'focus' });
     });
     window.addEventListener('blur', function () {
       document.body.classList.remove('focused');
+      vscode.postMessage({ type: 'blur' });
     });
 
     document.addEventListener('keydown', function (event) {
