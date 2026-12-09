@@ -65,6 +65,19 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private loadingDepth = 0;
   private fsDirty = false;
   private disposed = false;
+  private prefetched: { key: string; showHidden: boolean; read: Promise<[string, vscode.FileType][]> } | undefined;
+
+  prefetch(): void {
+    const located = this.activeFileLocation();
+    const uri = located?.dir ?? this.defaultDirectory();
+    const read = Promise.resolve(vscode.workspace.fs.readDirectory(uri));
+    read.catch(() => undefined);
+    this.prefetched = {
+      key: directoryKey(uri),
+      showHidden: Boolean(located?.name.startsWith('.')),
+      read,
+    };
+  }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
@@ -72,7 +85,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.disposeSubscriptions();
 
     webviewView.webview.options = { enableScripts: true };
-    webviewView.webview.html = getWebviewHtml(nonce());
+    webviewView.webview.html = getWebviewHtml(nonce(), this.openingPath());
 
     this.subscriptions.push(
       webviewView.webview.onDidReceiveMessage((message: InboundMessage) => {
@@ -206,6 +219,23 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   private defaultDirectory(): vscode.Uri {
     return vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
+  }
+
+  private openingPath(): string {
+    const located = this.activeFileLocation();
+    return displayPath(located?.dir ?? this.defaultDirectory());
+  }
+
+  private takePrefetch(uri: vscode.Uri, showHidden: boolean): Promise<[string, vscode.FileType][]> | undefined {
+    const pending = this.prefetched;
+    if (!pending) {
+      return undefined;
+    }
+    this.prefetched = undefined;
+    if (pending.key === directoryKey(uri) && pending.showHidden === showHidden) {
+      return pending.read;
+    }
+    return undefined;
   }
 
   private noteSidebarFocus(type: string): void {
@@ -536,13 +566,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       if (this.disposed) {
         return false;
       }
-      this.watchCwd(uri);
       const showHidden = this.showHidden || Boolean(options?.revealHidden && selectName?.startsWith('.'));
       const token = ++this.loadToken;
       let listed: Listed[] = [];
       let error: string | undefined;
       try {
-        const raw = await vscode.workspace.fs.readDirectory(uri);
+        const raw = await (this.takePrefetch(uri, showHidden) ?? vscode.workspace.fs.readDirectory(uri));
         if (this.disposed || token !== this.loadToken) {
           return false;
         }
@@ -589,6 +618,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       this.index = nextIndex;
       this.remember();
       this.postState();
+      this.watchCwd(uri);
       if (options?.preview) {
         this.schedulePreview();
       }

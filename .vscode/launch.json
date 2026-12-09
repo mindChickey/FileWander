@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Extension",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/launch-extension.js",
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
+      "internalConsoleOptions": "neverOpen",
+      "autoAttachChildProcesses": false,
+      "preLaunchTask": "${defaultBuildTask}"
+    }
+  ]
+}

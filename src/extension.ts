@@ -5,6 +5,7 @@ import { RangerProvider } from './rangerProvider';
 export function activate(context: vscode.ExtensionContext): void {
   const listings = new DirectoryListingProvider();
   const provider = new RangerProvider(listings);
+  provider.prefetch();
   context.subscriptions.push(
     listings,
     vscode.workspace.registerTextDocumentContentProvider(directoryPreviewScheme, listings),

@@ -1,4 +1,4 @@
-export function getWebviewHtml(nonce: string): string {
+export function getWebviewHtml(nonce: string, initialPath = ''): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -98,7 +98,7 @@ export function getWebviewHtml(nonce: string): string {
 </head>
 <body>
   <div id="header">
-    <div id="path"></div>
+    <div id="path" title="${escapeHtml(initialPath)}">${escapeHtml(initialPath)}</div>
     <button id="create" type="button" title="新建文件或目录">+</button>
     <button id="terminal" type="button" title="在当前目录新建终端 (u)">&gt;_</button>
     <button id="follow" type="button" title="跟随当前文件">⌖</button>
@@ -356,4 +356,12 @@ export function getWebviewHtml(nonce: string): string {
   </script>
 </body>
 </html>`;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
