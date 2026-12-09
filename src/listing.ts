@@ -1,0 +1,111 @@
+export type Kind = 'parent' | 'dir' | 'file' | 'symlinkDir' | 'symlinkFile';
+
+export interface Listed {
+  name: string;
+  kind: Kind;
+}
+
+export interface RawEntry {
+  name: string;
+  type: number;
+}
+
+const FileTypeDirectory = 2;
+const FileTypeSymbolicLink = 64;
+
+export function isDirKind(kind: Kind): boolean {
+  return kind === 'parent' || kind === 'dir' || kind === 'symlinkDir';
+}
+
+export function isFileKind(kind: Kind): boolean {
+  return kind === 'file' || kind === 'symlinkFile';
+}
+
+export function kindFromBits(type: number): Kind {
+  const symlink = (type & FileTypeSymbolicLink) !== 0;
+  const dir = (type & FileTypeDirectory) !== 0;
+  if (symlink && dir) {
+    return 'symlinkDir';
+  }
+  if (dir) {
+    return 'dir';
+  }
+  if (symlink) {
+    return 'symlinkFile';
+  }
+  return 'file';
+}
+
+export function buildEntries(
+  raw: RawEntry[],
+  options: { showHidden: boolean; includeParent: boolean },
+): Listed[] {
+  const dirs: Listed[] = [];
+  const files: Listed[] = [];
+  for (const entry of raw) {
+    if (!entry.name || entry.name === '.' || entry.name === '..') {
+      continue;
+    }
+    if (!options.showHidden && entry.name.startsWith('.')) {
+      continue;
+    }
+    const kind = kindFromBits(entry.type);
+    const listed = { name: entry.name, kind };
+    if (isDirKind(kind)) {
+      dirs.push(listed);
+    } else {
+      files.push(listed);
+    }
+  }
+  const compare = (a: Listed, b: Listed) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+  dirs.sort(compare);
+  files.sort(compare);
+  const entries = dirs.concat(files);
+  if (options.includeParent) {
+    entries.unshift({ name: '..', kind: 'parent' });
+  }
+  return entries;
+}
+
+export function indexForName(entries: Listed[], name: string | undefined): number {
+  if (entries.length === 0) {
+    return 0;
+  }
+  if (name) {
+    const found = entries.findIndex((entry) => entry.name === name);
+    if (found >= 0) {
+      return found;
+    }
+  }
+  const firstChild = entries.findIndex((entry) => entry.kind !== 'parent');
+  return firstChild >= 0 ? firstChild : 0;
+}
+
+export function parentPath(path: string): string | undefined {
+  if (path === '/' || path === '') {
+    return undefined;
+  }
+  if (/^\/[a-zA-Z]:\/?$/.test(path)) {
+    return undefined;
+  }
+  const trimmed = path.replace(/\/+$/, '');
+  const parent = trimmed.replace(/\/[^/]+$/, '');
+  if (parent === '') {
+    return '/';
+  }
+  if (/^\/[a-zA-Z]:$/.test(parent)) {
+    return parent + '/';
+  }
+  return parent;
+}
+
+export function baseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, '');
+  const index = trimmed.lastIndexOf('/');
+  return index >= 0 ? trimmed.slice(index + 1) : trimmed;
+}
+
+export function isFsRoot(path: string): boolean {
+  return parentPath(path) === undefined;
+}

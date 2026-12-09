@@ -1,0 +1,274 @@
+export function getWebviewHtml(nonce: string): string {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wander</title>
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      background: var(--vscode-sideBar-background);
+      color: var(--vscode-sideBar-foreground);
+      font-family: var(--vscode-font-family);
+      font-size: var(--vscode-font-size);
+      user-select: none;
+    }
+    #path {
+      flex: none;
+      padding: 6px 10px;
+      font-size: 11px;
+      opacity: 0.8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent);
+    }
+    #note {
+      flex: none;
+      padding: 6px 10px;
+      opacity: 0.7;
+    }
+    #list {
+      position: relative;
+      flex: 1;
+      margin: 0;
+      padding: 4px 0;
+      overflow: auto;
+      outline: none;
+    }
+    .row {
+      padding: 0 10px;
+      line-height: 22px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    .row.dir {
+      color: var(--vscode-textLink-foreground);
+    }
+    .row.selected {
+      background: var(--vscode-list-inactiveSelectionBackground);
+      color: var(--vscode-list-inactiveSelectionForeground);
+    }
+    body.focused .row.selected {
+      background: var(--vscode-list-activeSelectionBackground);
+      color: var(--vscode-list-activeSelectionForeground);
+    }
+  </style>
+</head>
+<body>
+  <div id="path"></div>
+  <div id="note" hidden></div>
+  <div id="list" tabindex="0"></div>
+  <script nonce="${nonce}">
+    const vscode = acquireVsCodeApi();
+    const pathEl = document.getElementById('path');
+    const noteEl = document.getElementById('note');
+    const list = document.getElementById('list');
+    const rowHeight = 22;
+
+    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '' };
+    let prefix = '';
+    let prefixTimer = 0;
+    let prefixArmed = false;
+
+    function label(entry) {
+      if (entry.kind === 'parent') return '..';
+      if (entry.kind === 'dir') return entry.name + '/';
+      if (entry.kind === 'symlinkDir') return entry.name + '/@';
+      if (entry.kind === 'symlinkFile') return entry.name + '@';
+      return entry.name;
+    }
+
+    function isDir(kind) {
+      return kind === 'parent' || kind === 'dir' || kind === 'symlinkDir';
+    }
+
+    function render() {
+      const hiddenMark = state.showHidden ? '  .*' : '';
+      pathEl.textContent = (state.cwd || '') + hiddenMark;
+      pathEl.title = state.cwd || '';
+
+      if (state.error) {
+        noteEl.hidden = false;
+        noteEl.textContent = state.error;
+      } else if (state.entries.length === 0 || (state.entries.length === 1 && state.entries[0].kind === 'parent')) {
+        noteEl.hidden = false;
+        noteEl.textContent = '空目录';
+      } else {
+        noteEl.hidden = true;
+        noteEl.textContent = '';
+      }
+
+      const fragment = document.createDocumentFragment();
+      state.entries.forEach(function (entry, index) {
+        const row = document.createElement('div');
+        row.className = 'row' + (isDir(entry.kind) ? ' dir' : '') + (index === state.index ? ' selected' : '');
+        row.textContent = label(entry);
+        row.title = entry.name;
+        row.addEventListener('click', function () {
+          vscode.postMessage({ type: 'select', index: index });
+        });
+        row.addEventListener('dblclick', function () {
+          vscode.postMessage({ type: 'activate', index: index });
+        });
+        fragment.appendChild(row);
+      });
+      list.replaceChildren(fragment);
+
+      const selected = list.querySelector('.selected');
+      if (selected) {
+        const top = selected.offsetTop;
+        const bottom = top + selected.offsetHeight;
+        if (top < list.scrollTop) {
+          list.scrollTop = top;
+        } else if (bottom > list.scrollTop + list.clientHeight) {
+          list.scrollTop = bottom - list.clientHeight;
+        }
+      }
+    }
+
+    function pageSize() {
+      return Math.max(1, Math.floor(list.clientHeight / rowHeight) - 1);
+    }
+
+    function clearPrefix() {
+      prefix = '';
+      prefixArmed = false;
+      clearTimeout(prefixTimer);
+    }
+
+    function sendJump() {
+      const pending = prefix;
+      prefixArmed = false;
+      prefix = '';
+      clearTimeout(prefixTimer);
+      if (pending) {
+        vscode.postMessage({ type: 'jump', prefix: pending });
+      }
+    }
+
+    function armPrefix(text) {
+      prefix += text;
+      prefixArmed = true;
+      clearTimeout(prefixTimer);
+      if (prefix === 'g') {
+        prefixTimer = setTimeout(sendJump, 200);
+        return;
+      }
+      vscode.postMessage({ type: 'jump', prefix: prefix });
+      prefixTimer = setTimeout(function () {
+        prefix = '';
+        prefixArmed = false;
+      }, 500);
+    }
+
+    window.addEventListener('message', function (event) {
+      const message = event.data;
+      if (message && message.type === 'state' && message.entries) {
+        state = message;
+        render();
+      }
+    });
+
+    window.addEventListener('focus', function () {
+      document.body.classList.add('focused');
+      list.focus();
+    });
+    window.addEventListener('blur', function () {
+      document.body.classList.remove('focused');
+    });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) {
+        return;
+      }
+      const key = event.key;
+      if (key === 'ArrowUp' || key === 'k') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'move', delta: -1 });
+        return;
+      }
+      if (key === 'ArrowDown' || key === 'j') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'move', delta: 1 });
+        return;
+      }
+      if (key === 'ArrowLeft' || key === 'h') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'parent' });
+        return;
+      }
+      if (key === 'ArrowRight' || key === 'l' || key === 'Enter') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'activate' });
+        return;
+      }
+      if (key === '.') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'toggleHidden' });
+        return;
+      }
+      if (key === 'PageUp' || key === 'K') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'move', delta: -pageSize() });
+        return;
+      }
+      if (key === 'PageDown' || key === 'J') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'move', delta: pageSize() });
+        return;
+      }
+      if (key === 'Home') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'home' });
+        return;
+      }
+      if (key === 'End' || key === 'G') {
+        event.preventDefault();
+        clearPrefix();
+        vscode.postMessage({ type: 'end' });
+        return;
+      }
+      if (key === 'g') {
+        event.preventDefault();
+        if (prefix === 'g' && prefixArmed) {
+          clearPrefix();
+          vscode.postMessage({ type: 'home' });
+          return;
+        }
+        armPrefix('g');
+        return;
+      }
+      if (key.length === 1 && key !== ' ') {
+        event.preventDefault();
+        if (prefixArmed) {
+          clearTimeout(prefixTimer);
+          prefixArmed = false;
+        }
+        armPrefix(key);
+      }
+    });
+
+    vscode.postMessage({ type: 'ready' });
+  </script>
+</body>
+</html>`;
+}
