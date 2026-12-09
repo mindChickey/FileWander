@@ -29,7 +29,6 @@ interface InboundMessage {
   type: string;
   delta?: number;
   index?: number;
-  prefix?: string;
 }
 
 const PreviewDelayMs = 80;
@@ -254,7 +253,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       type === 'select' ||
       type === 'activate' ||
       type === 'toggleHidden' ||
-      type === 'jump' ||
       type === 'workspaceRoot' ||
       type === 'follow' ||
       type === 'create' ||
@@ -314,11 +312,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         break;
       case 'toggleHidden':
         await this.toggleHidden();
-        break;
-      case 'jump':
-        if (message.prefix) {
-          this.jump(message.prefix);
-        }
         break;
       default:
         break;
@@ -473,16 +466,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     const current = this.entries[this.index];
     const selectName = current && current.kind !== 'parent' ? current.name : undefined;
     await this.load(this.cwd, selectName, { preview: true });
-  }
-
-  private jump(prefix: string): void {
-    const needle = prefix.toLocaleLowerCase();
-    const found = this.entries.findIndex(
-      (entry) => entry.kind !== 'parent' && entry.name.toLocaleLowerCase().startsWith(needle),
-    );
-    if (found >= 0) {
-      this.setIndex(found, true);
-    }
   }
 
   private watchCwd(uri: vscode.Uri): void {

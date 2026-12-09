@@ -118,9 +118,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     const rowHeight = 22;
 
     let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', canGoRoot: false };
-    let prefix = '';
-    let prefixTimer = 0;
-    let prefixArmed = false;
+    let gTimer = 0;
 
     function label(entry) {
       if (entry.kind === 'parent') return '..';
@@ -191,35 +189,9 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       return Math.max(1, Math.floor(list.clientHeight / rowHeight) - 1);
     }
 
-    function clearPrefix() {
-      prefix = '';
-      prefixArmed = false;
-      clearTimeout(prefixTimer);
-    }
-
-    function sendJump() {
-      const pending = prefix;
-      prefixArmed = false;
-      prefix = '';
-      clearTimeout(prefixTimer);
-      if (pending) {
-        vscode.postMessage({ type: 'jump', prefix: pending });
-      }
-    }
-
-    function armPrefix(text) {
-      prefix += text;
-      prefixArmed = true;
-      clearTimeout(prefixTimer);
-      if (prefix === 'g') {
-        prefixTimer = setTimeout(sendJump, 200);
-        return;
-      }
-      vscode.postMessage({ type: 'jump', prefix: prefix });
-      prefixTimer = setTimeout(function () {
-        prefix = '';
-        prefixArmed = false;
-      }, 500);
+    function clearG() {
+      clearTimeout(gTimer);
+      gTimer = 0;
     }
 
     function claimFocus() {
@@ -266,81 +238,73 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       const key = event.key;
       if (key === 'ArrowUp' || key === 'k') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'move', delta: -1 });
         return;
       }
       if (key === 'ArrowDown' || key === 'j') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'move', delta: 1 });
         return;
       }
       if (key === 'ArrowLeft' || key === 'h') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'parent' });
         return;
       }
       if (key === 'ArrowRight' || key === 'l' || key === 'Enter') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'activate' });
         return;
       }
       if (key === '.') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'toggleHidden' });
         return;
       }
       if (key === 'PageUp' || key === 'K') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'move', delta: -pageSize() });
         return;
       }
       if (key === 'PageDown' || key === 'J') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'move', delta: pageSize() });
         return;
       }
       if (key === 'Home') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'home' });
         return;
       }
       if (key === 'End' || key === 'G') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'end' });
         return;
       }
       if (key === 'g') {
         event.preventDefault();
-        if (prefix === 'g' && prefixArmed) {
-          clearPrefix();
+        if (gTimer) {
+          clearG();
           vscode.postMessage({ type: 'home' });
           return;
         }
-        armPrefix('g');
+        gTimer = setTimeout(clearG, 200);
         return;
       }
-      if (key === 'u' && !prefix) {
+      if (key === 'u') {
         event.preventDefault();
-        clearPrefix();
+        clearG();
         vscode.postMessage({ type: 'terminal' });
         return;
-      }
-      if (key.length === 1 && key !== ' ') {
-        event.preventDefault();
-        if (prefixArmed) {
-          clearTimeout(prefixTimer);
-          prefixArmed = false;
-        }
-        armPrefix(key);
       }
     });
 
