@@ -21,6 +21,31 @@ export function isFileKind(kind: Kind): boolean {
   return kind === 'file' || kind === 'symlinkFile';
 }
 
+export function isPreviewDir(kind: Kind): boolean {
+  return kind === 'dir' || kind === 'symlinkDir';
+}
+
+export function entryLabel(entry: Listed): string {
+  if (entry.kind === 'parent') {
+    return '..';
+  }
+  if (entry.kind === 'dir') {
+    return entry.name + '/';
+  }
+  if (entry.kind === 'symlinkDir') {
+    return entry.name + '/@';
+  }
+  if (entry.kind === 'symlinkFile') {
+    return entry.name + '@';
+  }
+  return entry.name;
+}
+
+export function formatListing(entries: Listed[]): string {
+  const lines = entries.filter((entry) => entry.kind !== 'parent').map(entryLabel);
+  return lines.length > 0 ? lines.join('\n') + '\n' : '空目录\n';
+}
+
 export function kindFromBits(type: number): Kind {
   const symlink = (type & FileTypeSymbolicLink) !== 0;
   const dir = (type & FileTypeDirectory) !== 0;

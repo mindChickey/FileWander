@@ -1,5 +1,6 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
+import { DirectoryListingProvider, directoryPreviewUri } from './directoryPreview';
 import {
   Listed,
   baseName,
@@ -8,6 +9,7 @@ import {
   isDirKind,
   isFileKind,
   isFsRoot,
+  isPreviewDir,
   parentPath,
 } from './listing';
 import { getWebviewHtml } from './webview';
@@ -32,6 +34,8 @@ const PreviewDelayMs = 80;
 
 export class RangerProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'wander.ranger';
+
+  constructor(private readonly listings: DirectoryListingProvider) {}
 
   private view: vscode.WebviewView | undefined;
   private ready = false;
@@ -168,13 +172,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.index = next;
     this.remember();
     this.postState();
-    if (!preview) {
-      return;
-    }
-    if (isFileKind(this.entries[next].kind)) {
+    if (preview) {
       this.schedulePreview();
-    } else {
-      this.cancelPreview();
     }
   }
 
@@ -186,7 +185,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     const child = baseName(this.cwd.path);
     const parentUri = this.cwd.with({ path: parent });
     this.memory.set(parentUri.toString(), child);
-    await this.load(parentUri, child, { revealHidden: true });
+    await this.load(parentUri, child, { revealHidden: true, preview: true });
   }
 
   private async activate(): Promise<void> {
@@ -208,28 +207,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private async enter(entry: Listed): Promise<void> {
     this.memory.set(this.cwd.toString(), entry.name);
     const next = vscode.Uri.joinPath(this.cwd, entry.name);
-    const applied = await this.load(next, this.memory.get(next.toString()), { revealHidden: true });
-    if (!applied) {
-      return;
-    }
-    const landed = this.entries[this.index];
-    if (landed && isFileKind(landed.kind)) {
-      this.schedulePreview();
-    }
+    await this.load(next, this.memory.get(next.toString()), { revealHidden: true, preview: true });
   }
 
   private async toggleHidden(): Promise<void> {
     this.showHidden = !this.showHidden;
     const current = this.entries[this.index];
     const selectName = current && current.kind !== 'parent' ? current.name : undefined;
-    const applied = await this.load(this.cwd, selectName);
-    if (!applied) {
-      return;
-    }
-    const landed = this.entries[this.index];
-    if (landed && isFileKind(landed.kind)) {
-      this.schedulePreview();
-    }
+    await this.load(this.cwd, selectName, { preview: true });
   }
 
   private jump(prefix: string): void {
@@ -245,7 +230,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private async load(
     uri: vscode.Uri,
     selectName?: string,
-    options?: { revealHidden?: boolean },
+    options?: { revealHidden?: boolean; preview?: boolean },
   ): Promise<boolean> {
     this.cancelPreview();
     const showHidden = this.showHidden || Boolean(options?.revealHidden && selectName?.startsWith('.'));
@@ -279,6 +264,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.index = indexForName(listed, selectName);
     this.remember();
     this.postState();
+    if (options?.preview) {
+      this.schedulePreview();
+    }
     return true;
   }
 
@@ -290,14 +278,27 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.memory.set(this.cwd.toString(), entry.name);
   }
 
+  private previewUri(entry: Listed): vscode.Uri | undefined {
+    const target = vscode.Uri.joinPath(this.cwd, entry.name);
+    if (isFileKind(entry.kind)) {
+      return target;
+    }
+    if (isPreviewDir(entry.kind)) {
+      const uri = directoryPreviewUri(target, this.showHidden);
+      this.listings.invalidate(uri);
+      return uri;
+    }
+    return undefined;
+  }
+
   private schedulePreview(): void {
     this.cancelPreview();
     const entry = this.entries[this.index];
-    if (!entry || !isFileKind(entry.kind)) {
+    const uri = entry ? this.previewUri(entry) : undefined;
+    if (!uri) {
       return;
     }
     const token = this.previewToken;
-    const uri = vscode.Uri.joinPath(this.cwd, entry.name);
     this.scheduledPreview = uri.toString();
     this.keepSidebarFocus = true;
     this.previewTimer = setTimeout(() => {

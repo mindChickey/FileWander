@@ -1,9 +1,13 @@
 import * as vscode from 'vscode';
+import { DirectoryListingProvider, directoryPreviewScheme } from './directoryPreview';
 import { RangerProvider } from './rangerProvider';
 
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new RangerProvider();
+  const listings = new DirectoryListingProvider();
+  const provider = new RangerProvider(listings);
   context.subscriptions.push(
+    listings,
+    vscode.workspace.registerTextDocumentContentProvider(directoryPreviewScheme, listings),
     vscode.window.registerWebviewViewProvider(RangerProvider.viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
