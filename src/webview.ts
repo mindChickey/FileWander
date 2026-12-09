@@ -222,9 +222,22 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       }, 500);
     }
 
+    function claimFocus() {
+      if (!document.hasFocus()) {
+        return;
+      }
+      document.body.classList.add('focused');
+      list.focus();
+      vscode.postMessage({ type: 'focus' });
+    }
+
     window.addEventListener('message', function (event) {
       const message = event.data;
       if (!message) {
+        return;
+      }
+      if (message.type === 'claimFocus') {
+        claimFocus();
         return;
       }
       if (message.type === 'cursor') {
@@ -239,9 +252,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     });
 
     window.addEventListener('focus', function () {
-      document.body.classList.add('focused');
-      list.focus();
-      vscode.postMessage({ type: 'focus' });
+      claimFocus();
     });
     window.addEventListener('blur', function () {
       document.body.classList.remove('focused');
@@ -353,6 +364,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     });
 
     vscode.postMessage({ type: 'ready' });
+    claimFocus();
   </script>
 </body>
 </html>`;

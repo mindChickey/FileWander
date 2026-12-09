@@ -42,6 +42,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   private view: vscode.WebviewView | undefined;
   private ready = false;
+  private initialFocusClaimed = false;
   private keepSidebarFocus = false;
   private sidebarFocused = false;
   private revealQueued = false;
@@ -82,6 +83,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
     this.ready = false;
+    this.initialFocusClaimed = false;
     this.disposeSubscriptions();
 
     webviewView.webview.options = { enableScripts: true };
@@ -273,6 +275,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         if (this.pendingState && this.view) {
           void this.view.webview.postMessage(this.pendingState);
         }
+        this.claimInitialFocus();
         break;
       case 'move':
         this.setIndex(this.index + (message.delta ?? 0), true);
@@ -746,6 +749,26 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     await this.openTransient(vscode.Uri.parse(wanted));
+  }
+
+  private claimInitialFocus(): void {
+    if (this.initialFocusClaimed) {
+      return;
+    }
+    const view = this.view;
+    if (!view?.visible) {
+      return;
+    }
+    this.initialFocusClaimed = true;
+    view.show(false);
+    const claim = () => {
+      if (this.view !== view || !view.visible) {
+        return;
+      }
+      void view.webview.postMessage({ type: 'claimFocus' });
+    };
+    claim();
+    setTimeout(claim, 50);
   }
 
   private async focusSidebar(): Promise<void> {
