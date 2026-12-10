@@ -72,6 +72,18 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       opacity: 0.35;
       cursor: default;
     }
+    #list-focus {
+      flex: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--vscode-foreground);
+      opacity: 0.28;
+    }
+    body.focused:has(#list:focus) #list-focus {
+      background: var(--vscode-focusBorder);
+      opacity: 1;
+    }
     #terminal {
       font-size: 10px;
       letter-spacing: -0.5px;
@@ -124,7 +136,7 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       background: var(--vscode-list-inactiveSelectionBackground);
       color: var(--vscode-list-inactiveSelectionForeground);
     }
-    body.focused .row.selected {
+    body.focused #list:focus .row.selected {
       background: var(--vscode-list-activeSelectionBackground);
       color: var(--vscode-list-activeSelectionForeground);
     }
@@ -135,7 +147,7 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     .row.selected .match {
       color: inherit;
     }
-    body.focused .row.selected .match {
+    body.focused #list:focus .row.selected .match {
       color: var(--vscode-list-focusHighlightForeground);
     }
     #query {
@@ -154,16 +166,61 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     #query::placeholder {
       color: var(--vscode-input-placeholderForeground);
     }
-    #query:focus {
-      outline: 1px solid var(--vscode-focusBorder);
-      outline-offset: -1px;
+    body.focused #query:focus {
       border-color: var(--vscode-focusBorder);
+      outline: 2px solid var(--vscode-focusBorder);
+      outline-offset: 1px;
+    }
+    #query.edge-left {
+      animation: query-nudge-left 240ms ease-out;
+    }
+    #query.edge-right {
+      animation: query-nudge-right 240ms ease-out;
+    }
+    @keyframes query-nudge-left {
+      0%, 100% { transform: translateX(0); }
+      35% {
+        transform: translateX(-6px);
+        background: var(--vscode-focusBorder);
+        color: var(--vscode-button-foreground);
+        border-color: var(--vscode-focusBorder);
+        outline: 3px solid var(--vscode-focusBorder);
+        outline-offset: 2px;
+      }
+    }
+    @keyframes query-nudge-right {
+      0%, 100% { transform: translateX(0); }
+      35% {
+        transform: translateX(6px);
+        background: var(--vscode-focusBorder);
+        color: var(--vscode-button-foreground);
+        border-color: var(--vscode-focusBorder);
+        outline: 3px solid var(--vscode-focusBorder);
+        outline-offset: 2px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #query.edge-left,
+      #query.edge-right {
+        animation: query-nudge-flash 240ms ease-out;
+      }
+    }
+    @keyframes query-nudge-flash {
+      0%, 100% { transform: none; }
+      35% {
+        background: var(--vscode-focusBorder);
+        color: var(--vscode-button-foreground);
+        border-color: var(--vscode-focusBorder);
+        outline: 3px solid var(--vscode-focusBorder);
+        outline-offset: 2px;
+      }
     }
   </style>
 </head>
 <body>
   <div id="header">
     <div id="path" title="${escapeHtml(initialPath)}">${escapeHtml(initialPath)}</div>
+    <div id="list-focus" aria-hidden="true"></div>
     <button id="create" type="button" title="${escapeHtml(messages.create)}">+</button>
     <button id="terminal" type="button" title="${escapeHtml(messages.terminal)}">&gt;_</button>
     <button id="follow" type="button" title="${escapeHtml(messages.follow)}">⌖</button>
@@ -894,6 +951,35 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       vscode.postMessage({ type: 'query', text: queryInput.value, seq: ++querySeq });
     });
 
+    let queryNudgeTimer = 0;
+
+    function queryCaretStuck(key) {
+      const start = queryInput.selectionStart;
+      const end = queryInput.selectionEnd;
+      if (start === null || end === null || start !== end) {
+        return false;
+      }
+      if (key === 'ArrowLeft') {
+        return start === 0;
+      }
+      if (key === 'ArrowRight') {
+        return start === queryInput.value.length;
+      }
+      return false;
+    }
+
+    function nudgeQuery(side) {
+      const name = side === 'left' ? 'edge-left' : 'edge-right';
+      queryInput.classList.remove('edge-left', 'edge-right');
+      void queryInput.offsetWidth;
+      queryInput.classList.add(name);
+      clearTimeout(queryNudgeTimer);
+      queryNudgeTimer = setTimeout(function () {
+        queryNudgeTimer = 0;
+        queryInput.classList.remove(name);
+      }, 260);
+    }
+
     document.addEventListener('keydown', function (event) {
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) {
         return;
@@ -924,6 +1010,9 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
           event.preventDefault();
           moveVisible(1);
           return;
+        }
+        if ((key === 'ArrowLeft' || key === 'ArrowRight') && queryCaretStuck(key)) {
+          nudgeQuery(key === 'ArrowLeft' ? 'left' : 'right');
         }
         return;
       }
