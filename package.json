@@ -2,6 +2,7 @@
   "name": "filewander",
   "displayName": "FileWander",
   "description": "Browse the current directory in the sidebar with ranger-style keys.",
+  "icon": "media/icon.svg",
   "version": "0.1.0",
   "publisher": "filewander",
   "license": "MIT",
