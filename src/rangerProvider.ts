@@ -461,20 +461,24 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       },
     });
     if (value === undefined) {
+      await this.focusList();
       return;
     }
     const parsed = parseNewName(value);
     if (!parsed) {
+      await this.focusList();
       return;
     }
     const target = vscode.Uri.joinPath(this.cwd, parsed.name);
     try {
       await vscode.workspace.fs.stat(target);
       void vscode.window.showErrorMessage(`${parsed.name} 已存在`);
+      await this.focusList();
       return;
     } catch (error) {
       if (!isNotFound(error)) {
         void vscode.window.showErrorMessage(`无法创建 ${parsed.name}`);
+        await this.focusList();
         return;
       }
     }
@@ -486,6 +490,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       }
     } catch {
       void vscode.window.showErrorMessage(`无法创建 ${parsed.name}`);
+      await this.focusList();
       return;
     }
     const opened = await this.load(this.cwd, parsed.name, {
@@ -496,8 +501,10 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       const entry = this.entries[this.index];
       if (entry?.name === parsed.name && isFileKind(entry.kind)) {
         await this.openFile(entry);
+        return;
       }
     }
+    await this.focusList();
   }
 
   private openTerminal(): void {
@@ -960,6 +967,22 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     } catch {
       return;
     }
+  }
+
+  private async focusList(): Promise<void> {
+    const view = this.view;
+    if (!view?.visible) {
+      return;
+    }
+    await this.focusSidebar();
+    const claim = () => {
+      if (this.view !== view || !view.visible) {
+        return;
+      }
+      void view.webview.postMessage({ type: 'claimFocus' });
+    };
+    claim();
+    setTimeout(claim, 50);
   }
 
   private async previewFile(uri: vscode.Uri, token: number): Promise<void> {
