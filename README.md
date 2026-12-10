@@ -59,9 +59,10 @@ Only `file`, `vscode-remote`, and `vscode-vfs` documents are followed. A directo
 
 The path is relative to the workspace folder when the directory is inside one. Otherwise it is the filesystem path.
 
+The line under the path is the focus color while the list has focus.
+
 | Control | Action |
 | --- | --- |
-| Square | Blue while the list has focus. |
 | `+` | Create. |
 | `>_` | Terminal. |
 | `⌖` | Follow. |

@@ -41,7 +41,10 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       align-items: center;
       gap: 4px;
       padding: 4px 6px 4px 10px;
-      border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent);
+      border-bottom: 2px solid var(--vscode-sideBarSectionHeader-border, transparent);
+    }
+    body.focused:has(#list:focus) #header {
+      border-bottom-color: var(--vscode-focusBorder);
     }
     #path {
       flex: 1;
@@ -71,18 +74,6 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     #header button:disabled {
       opacity: 0.35;
       cursor: default;
-    }
-    #list-focus {
-      flex: none;
-      width: 12px;
-      height: 12px;
-      border-radius: 2px;
-      background: var(--vscode-foreground);
-      opacity: 0.28;
-    }
-    body.focused:has(#list:focus) #list-focus {
-      background: var(--vscode-focusBorder);
-      opacity: 1;
     }
     #terminal {
       font-size: 10px;
@@ -220,7 +211,6 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
 <body>
   <div id="header">
     <div id="path" title="${escapeHtml(initialPath)}">${escapeHtml(initialPath)}</div>
-    <div id="list-focus" aria-hidden="true"></div>
     <button id="create" type="button" title="${escapeHtml(messages.create)}">+</button>
     <button id="terminal" type="button" title="${escapeHtml(messages.terminal)}">&gt;_</button>
     <button id="follow" type="button" title="${escapeHtml(messages.follow)}">⌖</button>
