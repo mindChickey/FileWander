@@ -35,6 +35,12 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "filewander.ranger.focus",
+        "key": "alt+e"
+      }
+    ],
     "configuration": {
       "title": "FileWander",
       "properties": {

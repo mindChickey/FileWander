@@ -4,7 +4,7 @@
 
 A sidebar for the current directory. Keys are close to [ranger](https://github.com/ranger/ranger). The editor shows the preview. Focus stays in the sidebar until a file is opened for editing, or a terminal is opened.
 
-Open the FileWander icon in the activity bar. The first time the view appears, it selects the file in the active editor and does not open that file again.
+Open the FileWander icon in the activity bar, or press `Alt+E`. The first time the view appears, it selects the file in the active editor and does not open that file again.
 
 ## Keys
 
