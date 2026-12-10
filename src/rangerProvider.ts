@@ -53,11 +53,10 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private ready = false;
   private initialFocusClaimed = false;
-  private keepSidebarFocus = false;
-  private sidebarFocused = false;
   private revealQueued = false;
   private loadToken = 0;
   private previewToken = 0;
+  private previewHoldToken: number | undefined;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
   private previewQueue: Promise<void> = Promise.resolve();
   private pendingState: ViewState | undefined;
@@ -254,32 +253,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  private noteSidebarFocus(type: string): void {
-    if (type === 'blur') {
-      this.sidebarFocused = false;
-      return;
-    }
-    if (
-      type === 'focus' ||
-      type === 'move' ||
-      type === 'home' ||
-      type === 'end' ||
-      type === 'parent' ||
-      type === 'select' ||
-      type === 'activate' ||
-      type === 'toggleHidden' ||
-      type === 'workspaceRoot' ||
-      type === 'follow' ||
-      type === 'create' ||
-      type === 'terminal' ||
-      type === 'query'
-    ) {
-      this.sidebarFocused = true;
-    }
-  }
-
   private async onMessage(message: InboundMessage): Promise<void> {
-    this.noteSidebarFocus(message.type);
     switch (message.type) {
       case 'focus':
       case 'blur':
@@ -765,7 +739,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     const token = this.previewToken;
-    this.keepSidebarFocus = true;
+    this.setPreviewHold(token);
     this.previewTimer = setTimeout(() => {
       this.previewQueue = this.previewQueue.then(() => this.previewFile(uri, token)).catch(() => undefined);
     }, PreviewDelayMs);
@@ -777,7 +751,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       this.previewTimer = undefined;
     }
     this.previewToken++;
-    this.keepSidebarFocus = false;
+    this.releasePreviewHold();
   }
 
   private tabResource(tab: vscode.Tab): vscode.Uri | undefined {
@@ -863,21 +837,45 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return vscode.ViewColumn.Active;
   }
 
-  private async openEditor(
+  private viewColumn(group: vscode.TabGroup | undefined): vscode.ViewColumn {
+    if (!group || group.isActive) {
+      return vscode.ViewColumn.Active;
+    }
+    return group.viewColumn;
+  }
+
+  private previewEnabled(): boolean {
+    return vscode.workspace.getConfiguration('workbench.editor').get<boolean>('enablePreview') !== false;
+  }
+
+  private async showDocument(
     uri: vscode.Uri,
     group: vscode.TabGroup | undefined,
-    options: { pinned: boolean; transient?: boolean; inactive?: boolean },
+    preview: boolean,
   ): Promise<boolean> {
+    this.suppressFollowUri = uri.toString();
+    try {
+      await vscode.window.showTextDocument(uri, {
+        preview,
+        preserveFocus: true,
+        viewColumn: this.viewColumn(group),
+      });
+      return true;
+    } catch {
+      if (this.suppressFollowUri === uri.toString()) {
+        this.suppressFollowUri = undefined;
+      }
+      return false;
+    }
+  }
+
+  // Public `preview: true` is ignored when the user has disabled preview editors.
+  private async openTransient(uri: vscode.Uri, group: vscode.TabGroup | undefined): Promise<boolean> {
     this.suppressFollowUri = uri.toString();
     try {
       await vscode.commands.executeCommand('_workbench.open', uri, [
         this.workbenchColumn(group),
-        {
-          pinned: options.pinned,
-          preserveFocus: true,
-          ...(options.inactive ? { inactive: true } : {}),
-          ...(options.transient ? { transient: true } : {}),
-        },
+        { pinned: false, preserveFocus: true, transient: true },
       ]);
       return true;
     } catch {
@@ -888,57 +886,16 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private fixedTabUris(): vscode.Uri[] {
-    const uris: vscode.Uri[] = [];
-    const seen = new Set<string>();
-    for (const group of vscode.window.tabGroups.all) {
-      for (const tab of group.tabs) {
-        if (!this.isFixedTab(tab)) {
-          continue;
-        }
-        const resource = this.tabResource(tab);
-        if (!resource) {
-          continue;
-        }
-        const key = this.resourceKey(resource);
-        if (seen.has(key)) {
-          continue;
-        }
-        seen.add(key);
-        uris.push(resource);
-      }
-    }
-    return uris;
-  }
-
-  private async restoreFixedTabs(uris: readonly vscode.Uri[]): Promise<void> {
-    for (const uri of uris) {
-      const tab = this.findFixedTab(uri);
-      if (tab && !tab.isPreview) {
-        continue;
-      }
-      await this.openEditor(uri, tab ? this.groupOf(tab) : undefined, { pinned: true, inactive: true });
-    }
-  }
-
   private async showPreview(uri: vscode.Uri): Promise<boolean> {
-    const fixed = this.fixedTabUris();
     const fixedTab = this.findFixedTab(uri);
-    const preview = this.findPreviewTab();
-    let opened: boolean;
     if (fixedTab) {
-      opened = this.isShowing(fixedTab) || (await this.openEditor(uri, this.groupOf(fixedTab), { pinned: true }));
-    } else if (preview) {
-      opened = await this.openEditor(uri, this.groupOf(preview), { pinned: false, transient: true });
-    } else {
-      opened = await this.openEditor(uri, undefined, { pinned: false, transient: true });
+      return this.isShowing(fixedTab) || this.showDocument(uri, this.groupOf(fixedTab), false);
     }
-    if (!opened) {
-      return false;
+    const group = this.groupOf(this.findPreviewTab());
+    if (this.previewEnabled()) {
+      return this.showDocument(uri, group, true);
     }
-    await this.restoreFixedTabs(fixed);
-    this.suppressFollowUri = uri.toString();
-    return true;
+    return this.openTransient(uri, group);
   }
 
   private claimInitialFocus(): void {
@@ -985,18 +942,40 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     setTimeout(claim, 50);
   }
 
+  private postPreviewHold(hold: boolean): void {
+    if (this.ready && this.view) {
+      void this.view.webview.postMessage({ type: 'previewHold', hold });
+    }
+  }
+
+  private setPreviewHold(token: number): void {
+    this.previewHoldToken = token;
+    this.postPreviewHold(true);
+  }
+
+  private releasePreviewHold(token?: number): void {
+    if (this.previewHoldToken === undefined) {
+      return;
+    }
+    if (token !== undefined && this.previewHoldToken !== token) {
+      return;
+    }
+    this.previewHoldToken = undefined;
+    this.postPreviewHold(false);
+  }
+
   private async previewFile(uri: vscode.Uri, token: number): Promise<void> {
-    if (token !== this.previewToken || !this.keepSidebarFocus) {
+    if (token !== this.previewToken) {
       return;
     }
-    if (!(await this.showPreview(uri))) {
-      return;
-    }
-    if (token !== this.previewToken || !this.keepSidebarFocus) {
-      return;
-    }
-    if (!this.sidebarFocused) {
-      await this.focusSidebar();
+    this.setPreviewHold(token);
+    try {
+      if (token !== this.previewToken) {
+        return;
+      }
+      await this.showPreview(uri);
+    } finally {
+      this.releasePreviewHold(token);
     }
   }
 

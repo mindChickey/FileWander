@@ -193,6 +193,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     let appliedSeq = 0;
     let armEnter = false;
     let blurTimer = 0;
+    let previewHold = false;
     let gTimer = 0;
 
     function label(entry) {
@@ -535,6 +536,10 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       if (!message) {
         return;
       }
+      if (message.type === 'previewHold') {
+        setPreviewHold(!!message.hold);
+        return;
+      }
       if (message.type === 'claimFocus') {
         claimFocus();
         return;
@@ -585,13 +590,11 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       blurTimer = 0;
       claimFocus();
     });
-    window.addEventListener('blur', function () {
-      document.body.classList.remove('focused');
-      vscode.postMessage({ type: 'blur' });
+    function clearQueryFromBlur() {
       clearTimeout(blurTimer);
       blurTimer = setTimeout(function () {
         blurTimer = 0;
-        if (document.hasFocus()) {
+        if (previewHold || document.hasFocus()) {
           return;
         }
         if (!queryMode && !queryInput.value && !activeMatches) {
@@ -604,6 +607,29 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         vscode.postMessage({ type: 'query', text: '', seq: ++querySeq });
         render();
       }, 400);
+    }
+
+    function setPreviewHold(hold) {
+      previewHold = hold;
+      if (hold) {
+        clearTimeout(blurTimer);
+        blurTimer = 0;
+        return;
+      }
+      if (!document.hasFocus()) {
+        clearQueryFromBlur();
+      }
+    }
+
+    window.addEventListener('blur', function () {
+      document.body.classList.remove('focused');
+      vscode.postMessage({ type: 'blur' });
+      if (previewHold) {
+        clearTimeout(blurTimer);
+        blurTimer = 0;
+        return;
+      }
+      clearQueryFromBlur();
     });
 
     list.addEventListener('focus', function () {
