@@ -29,7 +29,6 @@ interface ViewState {
   entries: Listed[];
   index: number;
   showHidden: boolean;
-  canGoRoot: boolean;
   query: string;
   matches: QueryMatch[] | null;
   error?: string;
@@ -288,8 +287,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       case 'parent':
         await this.goParent();
         break;
-      case 'workspaceRoot':
-        await this.goWorkspaceRoot();
+      case 'goto':
+        await this.goToPath();
         break;
       case 'follow':
         await this.revealActiveFile({ fallback: false });
@@ -426,12 +425,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private workspaceRoot(): vscode.Uri | undefined {
-    return (
-      vscode.workspace.getWorkspaceFolder(this.cwd)?.uri ?? vscode.workspace.workspaceFolders?.[0]?.uri
-    );
-  }
-
   private async createEntry(): Promise<void> {
     const value = await vscode.window.showInputBox({
       title: messages.newTitle,
@@ -522,12 +515,67 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.subscriptions.push(subscription);
   }
 
-  private async goWorkspaceRoot(): Promise<void> {
-    const root = this.workspaceRoot();
-    if (!root || sameDirectory(this.cwd, root)) {
+  private async goToPath(): Promise<void> {
+    const value = await vscode.window.showInputBox({
+      title: messages.gotoTitle,
+      prompt: messages.gotoPrompt,
+      placeHolder: messages.gotoPlaceholder,
+      validateInput: (text) => {
+        const trimmed = text.trim();
+        if (!trimmed || isAbsolutePath(expandHome(trimmed))) {
+          return undefined;
+        }
+        return messages.pathNotAbsolute;
+      },
+    });
+    if (value === undefined) {
+      await this.focusList();
       return;
     }
-    await this.load(root, this.memory.get(root.toString()), { revealHidden: true, preview: true });
+    const expanded = expandHome(value.trim());
+    if (!expanded || !isAbsolutePath(expanded)) {
+      void vscode.window.showErrorMessage(messages.pathNotAbsolute);
+      await this.focusList();
+      return;
+    }
+    const uri = this.uriForPath(expanded);
+    let stat: vscode.FileStat;
+    try {
+      stat = await vscode.workspace.fs.stat(uri);
+    } catch {
+      void vscode.window.showErrorMessage(messages.pathNotFound(expanded));
+      await this.focusList();
+      return;
+    }
+    if ((stat.type & vscode.FileType.Directory) !== 0) {
+      const directory = withoutTrailingSlash(uri);
+      await this.load(directory, this.memory.get(directory.toString()), { revealHidden: true, preview: true });
+      await this.focusList();
+      return;
+    }
+    if ((stat.type & vscode.FileType.File) !== 0) {
+      const parent = parentPath(uri.path);
+      const name = baseName(uri.path);
+      if (!parent || !name) {
+        void vscode.window.showErrorMessage(messages.pathNotFound(expanded));
+        await this.focusList();
+        return;
+      }
+      await this.load(uri.with({ path: parent }), name, { revealHidden: true, preview: true });
+      await this.focusList();
+      return;
+    }
+    void vscode.window.showErrorMessage(messages.pathNotFound(expanded));
+    await this.focusList();
+  }
+
+  private uriForPath(absolutePath: string): vscode.Uri {
+    if (this.cwd.scheme === 'file') {
+      return vscode.Uri.file(absolutePath);
+    }
+    const normalized = absolutePath.replace(/\\/g, '/');
+    const path = normalized.startsWith('/') ? normalized : `/${normalized}`;
+    return this.cwd.with({ path });
   }
 
   private async goParent(): Promise<void> {
@@ -1018,14 +1066,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private postState(): void {
-    const root = this.workspaceRoot();
     const state: ViewState = {
       type: 'state',
       cwd: displayPath(this.cwd),
       entries: this.entries,
       index: this.index,
       showHidden: this.showHidden,
-      canGoRoot: Boolean(root && !sameDirectory(this.cwd, root)),
       query: this.query,
       matches: this.matches,
       error: this.error,
@@ -1063,6 +1109,25 @@ function sameListing(a: Listed[], b: Listed[]): boolean {
     }
   }
   return true;
+}
+
+function expandHome(text: string): string {
+  if (text === '~') {
+    return os.homedir();
+  }
+  if (text.startsWith('~/') || text.startsWith('~\\')) {
+    return os.homedir() + text.slice(1);
+  }
+  return text;
+}
+
+function isAbsolutePath(text: string): boolean {
+  return text.startsWith('/') || text.startsWith('\\') || /^[a-zA-Z]:[\\/]/.test(text);
+}
+
+function withoutTrailingSlash(uri: vscode.Uri): vscode.Uri {
+  const path = trimSlash(uri.path);
+  return path === uri.path ? uri : uri.with({ path });
 }
 
 function trimSlash(path: string): string {

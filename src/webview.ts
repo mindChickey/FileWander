@@ -10,7 +10,7 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     create: messages.create,
     terminal: messages.terminal,
     follow: messages.follow,
-    workspaceRoot: messages.root,
+    goto: messages.goto,
   });
   const keyJson = embedJson(keys);
   return `<!DOCTYPE html>
@@ -167,7 +167,7 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     <button id="create" type="button" title="${escapeHtml(messages.create)}">+</button>
     <button id="terminal" type="button" title="${escapeHtml(messages.terminal)}">&gt;_</button>
     <button id="follow" type="button" title="${escapeHtml(messages.follow)}">⌖</button>
-    <button id="root" type="button" title="${escapeHtml(messages.root)}" disabled>⌂</button>
+    <button id="goto" type="button" title="${escapeHtml(messages.goto)}">/</button>
   </div>
   <div id="note" hidden></div>
   <div id="list" tabindex="0">
@@ -180,13 +180,13 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     const vscode = acquireVsCodeApi();
     const copy = ${copy};
     const labels = ${labels};
-    const keyActions = ['up', 'down', 'parent', 'open', 'pageUp', 'pageDown', 'home', 'end', 'toggleHidden', 'terminal', 'filter', 'create', 'follow', 'workspaceRoot'];
+    const keyActions = ['up', 'down', 'parent', 'open', 'pageUp', 'pageDown', 'home', 'end', 'toggleHidden', 'terminal', 'filter', 'create', 'follow', 'goto'];
     let keys = normalizeKeys(${keyJson});
     const pathEl = document.getElementById('path');
     const createButton = document.getElementById('create');
     const terminalButton = document.getElementById('terminal');
     const followButton = document.getElementById('follow');
-    const rootButton = document.getElementById('root');
+    const gotoButton = document.getElementById('goto');
     const noteEl = document.getElementById('note');
     const list = document.getElementById('list');
     const rowProbe = document.getElementById('row-probe');
@@ -196,7 +196,7 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
     const listPad = 4;
     const overscan = 8;
 
-    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', canGoRoot: false, query: '', matches: null };
+    let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', query: '', matches: null };
     let rowHeightPx = 0;
     let paintedStart = -1;
     let paintedEnd = -1;
@@ -436,7 +436,6 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       const hiddenMark = state.showHidden ? '  .*' : '';
       pathEl.textContent = (state.cwd || '') + hiddenMark;
       pathEl.title = state.cwd || '';
-      rootButton.disabled = !state.canGoRoot;
 
       const filtering = Array.isArray(activeMatches);
       if (state.error) {
@@ -545,7 +544,7 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       createButton.title = labels.create + keyHint('create');
       terminalButton.title = labels.terminal + keyHint('terminal');
       followButton.title = labels.follow + keyHint('follow');
-      rootButton.title = labels.workspaceRoot + keyHint('workspaceRoot');
+      gotoButton.title = labels.goto + keyHint('goto');
     }
 
     function keyHint(action) {
@@ -687,11 +686,8 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
         vscode.postMessage({ type: 'follow' });
         return;
       }
-      if (action === 'workspaceRoot') {
-        if (rootButton.disabled) {
-          return;
-        }
-        vscode.postMessage({ type: 'workspaceRoot' });
+      if (action === 'goto') {
+        vscode.postMessage({ type: 'goto' });
       }
     }
 
@@ -948,11 +944,8 @@ export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): s
       vscode.postMessage({ type: 'follow' });
     });
 
-    rootButton.addEventListener('click', function () {
-      if (rootButton.disabled) {
-        return;
-      }
-      vscode.postMessage({ type: 'workspaceRoot' });
+    gotoButton.addEventListener('click', function () {
+      vscode.postMessage({ type: 'goto' });
     });
 
     list.addEventListener('scroll', function () {

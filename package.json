@@ -116,11 +116,11 @@
           "default": [],
           "description": "Follow the active editor file. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
-        "filewander.keys.workspaceRoot": {
+        "filewander.keys.goto": {
           "type": "array",
           "items": { "type": "string" },
           "default": [],
-          "description": "Go to the workspace root. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
+          "description": "Go to an absolute path. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         }
       }
     }
