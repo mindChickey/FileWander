@@ -1,3 +1,5 @@
+import { messages } from './messages';
+
 export type Kind = 'parent' | 'dir' | 'file' | 'symlinkDir' | 'symlinkFile';
 
 export interface Listed {
@@ -43,7 +45,7 @@ export function entryLabel(entry: Listed): string {
 
 export function formatListing(entries: Listed[]): string {
   const lines = entries.filter((entry) => entry.kind !== 'parent').map(entryLabel);
-  return lines.length > 0 ? lines.join('\n') + '\n' : '空目录\n';
+  return lines.length > 0 ? lines.join('\n') + '\n' : messages.emptyDirectory + '\n';
 }
 
 export function kindFromBits(type: number): Kind {

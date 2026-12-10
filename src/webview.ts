@@ -1,6 +1,12 @@
+import { messages } from './messages';
+
 export function getWebviewHtml(nonce: string, initialPath = ''): string {
+  const copy = JSON.stringify({
+    noMatches: messages.noMatches,
+    emptyDirectory: messages.emptyDirectory,
+  });
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
@@ -150,10 +156,10 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
 <body>
   <div id="header">
     <div id="path" title="${escapeHtml(initialPath)}">${escapeHtml(initialPath)}</div>
-    <button id="create" type="button" title="新建文件或目录">+</button>
-    <button id="terminal" type="button" title="在当前目录新建终端 (u)">&gt;_</button>
-    <button id="follow" type="button" title="跟随当前文件">⌖</button>
-    <button id="root" type="button" title="回到项目主目录" disabled>⌂</button>
+    <button id="create" type="button" title="${escapeHtml(messages.create)}">+</button>
+    <button id="terminal" type="button" title="${escapeHtml(messages.terminal)}">&gt;_</button>
+    <button id="follow" type="button" title="${escapeHtml(messages.follow)}">⌖</button>
+    <button id="root" type="button" title="${escapeHtml(messages.root)}" disabled>⌂</button>
   </div>
   <div id="note" hidden></div>
   <div id="list" tabindex="0">
@@ -161,9 +167,10 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     <div id="list-spacer"></div>
     <div id="list-window"></div>
   </div>
-  <input id="query" type="text" spellcheck="false" autocomplete="off" placeholder="匹配文件名" aria-label="匹配文件名" />
+  <input id="query" type="text" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(messages.filter)}" aria-label="${escapeHtml(messages.filter)}" />
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
+    const copy = ${copy};
     const pathEl = document.getElementById('path');
     const createButton = document.getElementById('create');
     const terminalButton = document.getElementById('terminal');
@@ -425,10 +432,10 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         noteEl.textContent = state.error;
       } else if (filtering && activeMatches.length === 0) {
         noteEl.hidden = false;
-        noteEl.textContent = '无匹配';
+        noteEl.textContent = copy.noMatches;
       } else if (state.entries.length === 0 || (state.entries.length === 1 && state.entries[0].kind === 'parent')) {
         noteEl.hidden = false;
-        noteEl.textContent = '空目录';
+        noteEl.textContent = copy.emptyDirectory;
       } else {
         noteEl.hidden = true;
         noteEl.textContent = '';

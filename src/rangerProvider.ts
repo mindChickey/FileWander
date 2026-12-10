@@ -14,6 +14,7 @@ import {
   isPreviewDir,
   parentPath,
 } from './listing';
+import { messages } from './messages';
 import { getWebviewHtml } from './webview';
 
 interface QueryMatch {
@@ -423,15 +424,15 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   private async createEntry(): Promise<void> {
     const value = await vscode.window.showInputBox({
-      title: '新建',
-      prompt: '在当前目录新建。名称以 / 结尾时创建目录。',
-      placeHolder: '文件名 或 目录名/',
+      title: messages.newTitle,
+      prompt: messages.newPrompt,
+      placeHolder: messages.newPlaceholder,
       validateInput: (text) => {
         const trimmed = text.trim();
         if (!trimmed) {
           return undefined;
         }
-        return parseNewName(trimmed) ? undefined : '名称无效';
+        return parseNewName(trimmed) ? undefined : messages.invalidName;
       },
     });
     if (value === undefined) {
@@ -446,12 +447,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     const target = vscode.Uri.joinPath(this.cwd, parsed.name);
     try {
       await vscode.workspace.fs.stat(target);
-      void vscode.window.showErrorMessage(`${parsed.name} 已存在`);
+      void vscode.window.showErrorMessage(messages.alreadyExists(parsed.name));
       await this.focusList();
       return;
     } catch (error) {
       if (!isNotFound(error)) {
-        void vscode.window.showErrorMessage(`无法创建 ${parsed.name}`);
+        void vscode.window.showErrorMessage(messages.cannotCreate(parsed.name));
         await this.focusList();
         return;
       }
@@ -463,7 +464,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         await vscode.workspace.fs.writeFile(target, new Uint8Array());
       }
     } catch {
-      void vscode.window.showErrorMessage(`无法创建 ${parsed.name}`);
+      void vscode.window.showErrorMessage(messages.cannotCreate(parsed.name));
       await this.focusList();
       return;
     }
@@ -660,7 +661,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         if (this.disposed || token !== this.loadToken) {
           return false;
         }
-        error = '无法读取此目录';
+        error = messages.cannotReadDirectory;
         listed = isFsRoot(uri.path) ? [] : [{ name: '..', kind: 'parent' }];
       }
       if (this.disposed || token !== this.loadToken) {
@@ -993,7 +994,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       if (this.suppressFollowUri === uri.toString()) {
         this.suppressFollowUri = undefined;
       }
-      void vscode.window.showErrorMessage(`无法打开 ${entry.name}`);
+      void vscode.window.showErrorMessage(messages.cannotOpen(entry.name));
     }
   }
 

@@ -1,7 +1,7 @@
 {
   "name": "filewander",
   "displayName": "FileWander",
-  "description": "在侧边栏用方向键按 ranger 的方式浏览当前目录。",
+  "description": "Browse the current directory in the sidebar with ranger-style keys.",
   "version": "0.1.0",
   "publisher": "filewander",
   "license": "MIT",

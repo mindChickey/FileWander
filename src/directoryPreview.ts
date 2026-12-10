@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { buildEntries, formatListing, parentPath } from './listing';
+import { messages } from './messages';
 
 export const directoryPreviewScheme = 'filewander';
 
@@ -90,7 +91,7 @@ export class DirectoryListingProvider implements vscode.TextDocumentContentProvi
       );
       return formatListing(entries);
     } catch {
-      return '无法读取此目录\n';
+      return messages.cannotReadDirectory + '\n';
     }
   }
 

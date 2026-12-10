@@ -1,0 +1,17 @@
+export const messages = {
+  create: 'New file or directory',
+  terminal: 'New terminal in this directory (u)',
+  follow: 'Follow the current file',
+  root: 'Go to workspace root',
+  filter: 'Filter by name',
+  noMatches: 'No matches',
+  emptyDirectory: 'Empty directory',
+  cannotReadDirectory: 'Cannot read this directory',
+  newTitle: 'New',
+  newPrompt: 'Create in the current directory. End the name with / to create a directory.',
+  newPlaceholder: 'filename or directory/',
+  invalidName: 'Invalid name',
+  alreadyExists: (name: string): string => `${name} already exists`,
+  cannotCreate: (name: string): string => `Cannot create ${name}`,
+  cannotOpen: (name: string): string => `Cannot open ${name}`,
+};
