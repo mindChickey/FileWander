@@ -1,12 +1,12 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { pageBody } from './page/markup';
-import type { KeyMap } from './protocol';
+import type { KeyMap } from '../protocol';
+import { pageBody } from './markup';
 
 export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): string {
   const keyJson = embedJson(keys);
-  const pageStyle = readFileSync(join(__dirname, 'page', 'style.css'), 'utf8');
-  const script = readFileSync(join(__dirname, 'page.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
+  const pageStyle = readFileSync(join(__dirname, 'style.css'), 'utf8');
+  const script = readFileSync(join(__dirname, '..', 'page.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

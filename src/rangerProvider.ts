@@ -17,7 +17,7 @@ import {
 import { readKeyMap } from './keys';
 import { messages } from './messages';
 import type { PageToHost, QueryMatch, ViewState } from './protocol';
-import { getWebviewHtml } from './webview';
+import { getWebviewHtml } from './page/html';
 
 const PreviewDelayMs = 80;
 const RefreshDelayMs = 120;

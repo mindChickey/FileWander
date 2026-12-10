@@ -9,5 +9,6 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["./**/*.ts", "./vscode.d.ts"]
+  "include": ["./**/*.ts", "./vscode.d.ts"],
+  "exclude": ["html.ts"]
 }
