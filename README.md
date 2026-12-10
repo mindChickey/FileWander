@@ -21,7 +21,7 @@ Each action is a list of `KeyboardEvent.key` values under `filewander.keys.*`. A
 | Hidden | `.` | Show or hide names that start with `.`. The path shows `.*` while they are visible. |
 | Terminal | `t` | Open a terminal in the editor area, in the current directory, and move focus there. |
 | Filter | `i` | Focus the box at the bottom. It fuzzy-matches names in the current directory with the same scorer as Quick Open (`Ctrl+P`). `↑` `↓` move through matches. `Enter` on a file opens it and moves focus to the editor. `Enter` on a directory clears the box and leaves focus there. `Enter` with no matches does nothing. `Esc` returns to the list. |
-| Create | none | Ask for a name in the current directory. A name ending in `/` creates a directory. A file is opened and focus moves to the editor. |
+| Create | none | Ask for a name in the current directory. `/` separates nested directories. A name ending in `/` creates a directory. A file is opened and focus moves to the editor. |
 | Follow | none | Move this sidebar to the active editor file. Does not open a new preview. |
 | Go to path | none | Ask for an absolute path. `~` is the home directory. A directory is entered. A file is selected in its parent. |
 

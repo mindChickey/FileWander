@@ -425,37 +425,47 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       await this.focusList();
       return;
     }
-    const target = vscode.Uri.joinPath(this.cwd, parsed.name);
+    const { segments, directory } = parsed;
+    const leaf = segments[segments.length - 1];
+    const relative = segments.join('/');
+    let parent = this.cwd;
+    for (const part of segments.slice(0, -1)) {
+      parent = vscode.Uri.joinPath(parent, part);
+    }
+    const target = vscode.Uri.joinPath(parent, leaf);
     try {
       await vscode.workspace.fs.stat(target);
-      void vscode.window.showErrorMessage(messages.alreadyExists(parsed.name));
+      void vscode.window.showErrorMessage(messages.alreadyExists(relative));
       await this.focusList();
       return;
     } catch (error) {
       if (!isNotFound(error)) {
-        void vscode.window.showErrorMessage(messages.cannotCreate(parsed.name));
+        void vscode.window.showErrorMessage(messages.cannotCreate(relative));
         await this.focusList();
         return;
       }
     }
     try {
-      if (parsed.directory) {
+      if (directory) {
         await vscode.workspace.fs.createDirectory(target);
       } else {
+        if (segments.length > 1) {
+          await vscode.workspace.fs.createDirectory(parent);
+        }
         await vscode.workspace.fs.writeFile(target, new Uint8Array());
       }
     } catch {
-      void vscode.window.showErrorMessage(messages.cannotCreate(parsed.name));
+      void vscode.window.showErrorMessage(messages.cannotCreate(relative));
       await this.focusList();
       return;
     }
-    const opened = await this.load(this.cwd, parsed.name, {
-      revealHidden: parsed.name.startsWith('.'),
-      preview: parsed.directory,
+    const opened = await this.load(parent, leaf, {
+      revealHidden: leaf.startsWith('.'),
+      preview: directory,
     });
-    if (!parsed.directory && opened) {
+    if (!directory && opened) {
       const entry = this.entries[this.index];
-      if (entry?.name === parsed.name && isFileKind(entry.kind)) {
+      if (entry?.name === leaf && isFileKind(entry.kind)) {
         await this.openFile(entry);
         return;
       }
@@ -1136,14 +1146,21 @@ function displayPath(uri: vscode.Uri): string {
   return uri.scheme === 'file' ? uri.fsPath : uri.path;
 }
 
-function parseNewName(text: string): { name: string; directory: boolean } | undefined {
-  const trimmed = text.trim();
-  const directory = trimmed.endsWith('/');
-  const name = directory ? trimmed.replace(/\/+$/, '') : trimmed;
-  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+function parseNewName(text: string): { segments: string[]; directory: boolean } | undefined {
+  const trimmed = text.trim().replace(/\\/g, '/');
+  if (!trimmed || isAbsolutePath(trimmed)) {
     return undefined;
   }
-  return { name, directory };
+  const directory = trimmed.endsWith('/');
+  const body = directory ? trimmed.replace(/\/+$/, '') : trimmed;
+  if (!body) {
+    return undefined;
+  }
+  const segments = body.split('/');
+  if (segments.some((part) => !part || part === '.' || part === '..')) {
+    return undefined;
+  }
+  return { segments, directory };
 }
 
 function isNotFound(error: unknown): boolean {
