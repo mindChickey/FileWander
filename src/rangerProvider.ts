@@ -1,9 +1,10 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
+import { openDirectoryTerminal, promptGoto, promptNewEntry } from './actions';
 import { DirectoryListingProvider, directoryPreviewUri } from './directoryPreview';
 import { ListingWatcher } from './directoryWatch';
 import { EditorPreview } from './editorPreview';
-import { fuzzyMatch } from './fuzzy';
+import { rankNames } from './fuzzy';
 import {
   Listed,
   baseName,
@@ -19,16 +20,13 @@ import {
 import { readKeyMap } from './keys';
 import { messages } from './messages';
 import {
+  activeFileLocation,
+  defaultDirectory,
   directoryKey,
   displayPath,
-  expandHome,
-  isAbsolutePath,
   isLocatable,
-  isNotFound,
-  parseNewName,
   sameDirectory,
   sameListing,
-  withoutTrailingSlash,
 } from './paths';
 import type { PageToHost, QueryMatch, ViewState } from './protocol';
 import { getWebviewHtml } from './page/html';
@@ -79,8 +77,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private matches: QueryMatch[] | null = null;
 
   prefetch(): void {
-    const located = this.activeFileLocation();
-    const uri = located?.dir ?? this.defaultDirectory();
+    const located = activeFileLocation();
+    const uri = located?.dir ?? defaultDirectory();
     const read = Promise.resolve(vscode.workspace.fs.readDirectory(uri));
     read.catch(() => undefined);
     this.prefetched = {
@@ -156,7 +154,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private async revealActiveFile(options?: { fallback?: boolean }): Promise<void> {
-    const located = this.activeFileLocation();
+    const located = activeFileLocation();
     if (located) {
       if (sameDirectory(this.cwd, located.dir) && this.entries[this.index]?.name === located.name) {
         return;
@@ -169,19 +167,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.editorPreview.cancel();
-    await this.load(this.defaultDirectory());
-  }
-
-  private activeFileLocation(): { dir: vscode.Uri; name: string } | undefined {
-    const uri = vscode.window.activeTextEditor?.document.uri;
-    if (!uri || !isLocatable(uri)) {
-      return undefined;
-    }
-    const dirPath = parentPath(uri.path);
-    if (!dirPath) {
-      return undefined;
-    }
-    return { dir: uri.with({ path: dirPath }), name: baseName(uri.path) };
+    await this.load(defaultDirectory());
   }
 
   private async onActiveEditorChanged(editor: vscode.TextEditor | undefined): Promise<void> {
@@ -223,13 +209,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.setIndex(index, false);
   }
 
-  private defaultDirectory(): vscode.Uri {
-    return vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
-  }
-
   private openingPath(): string {
-    const located = this.activeFileLocation();
-    return displayPath(located?.dir ?? this.defaultDirectory());
+    return displayPath(activeFileLocation()?.dir ?? defaultDirectory());
   }
 
   private takePrefetch(uri: vscode.Uri, showHidden: boolean): Promise<[string, vscode.FileType][]> | undefined {
@@ -345,16 +326,10 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private rank(text: string): QueryMatch[] {
-    const ranked: { index: number; positions: number[]; score: number }[] = [];
-    for (let index = 0; index < this.entries.length; index++) {
-      const hit = fuzzyMatch(text, this.entries[index].name);
-      if (!hit) {
-        continue;
-      }
-      ranked.push({ index, positions: hit.positions, score: hit.score });
-    }
-    ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-    return ranked.map(({ index, positions }) => ({ index, positions }));
+    return rankNames(
+      this.entries.map((entry) => entry.name),
+      text,
+    );
   }
 
   private applyQueryToListing(): void {
@@ -412,61 +387,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private async createEntry(): Promise<void> {
-    const value = await vscode.window.showInputBox({
-      title: messages.newTitle,
-      prompt: messages.newPrompt,
-      placeHolder: messages.newPlaceholder,
-      validateInput: (text) => {
-        const trimmed = text.trim();
-        if (!trimmed) {
-          return undefined;
-        }
-        return parseNewName(trimmed) ? undefined : messages.invalidName;
-      },
-    });
-    if (value === undefined) {
+    const created = await promptNewEntry(this.cwd);
+    if (!created) {
       await this.focusList();
       return;
     }
-    const parsed = parseNewName(value);
-    if (!parsed) {
-      await this.focusList();
-      return;
-    }
-    const { segments, directory } = parsed;
-    const leaf = segments[segments.length - 1];
-    const relative = segments.join('/');
-    let parent = this.cwd;
-    for (const part of segments.slice(0, -1)) {
-      parent = vscode.Uri.joinPath(parent, part);
-    }
-    const target = vscode.Uri.joinPath(parent, leaf);
-    try {
-      await vscode.workspace.fs.stat(target);
-      void vscode.window.showErrorMessage(messages.alreadyExists(relative));
-      await this.focusList();
-      return;
-    } catch (error) {
-      if (!isNotFound(error)) {
-        void vscode.window.showErrorMessage(messages.cannotCreate(relative));
-        await this.focusList();
-        return;
-      }
-    }
-    try {
-      if (directory) {
-        await vscode.workspace.fs.createDirectory(target);
-      } else {
-        if (segments.length > 1) {
-          await vscode.workspace.fs.createDirectory(parent);
-        }
-        await vscode.workspace.fs.writeFile(target, new Uint8Array());
-      }
-    } catch {
-      void vscode.window.showErrorMessage(messages.cannotCreate(relative));
-      await this.focusList();
-      return;
-    }
+    const { parent, leaf, directory } = created;
     const opened = await this.load(parent, leaf, {
       revealHidden: leaf.startsWith('.'),
       preview: directory,
@@ -483,95 +409,24 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   private openTerminal(): void {
     this.editorPreview.cancel();
-    const terminal = vscode.window.createTerminal({
-      cwd: this.cwd,
-      location: vscode.TerminalLocation.Editor,
-    });
-    terminal.show(false);
-    this.focusTerminal(terminal);
-  }
-
-  private focusTerminal(terminal: vscode.Terminal): void {
-    const focus = () => {
-      void vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup').then(() => {
-        return vscode.commands.executeCommand('workbench.action.terminal.focus');
-      });
-    };
-    if (vscode.window.activeTerminal === terminal) {
-      setTimeout(focus, 0);
-      return;
+    const subscription = openDirectoryTerminal(this.cwd);
+    if (subscription) {
+      this.subscriptions.push(subscription);
     }
-    const subscription = vscode.window.onDidChangeActiveTerminal((active) => {
-      if (active !== terminal) {
-        return;
-      }
-      subscription.dispose();
-      setTimeout(focus, 0);
-    });
-    this.subscriptions.push(subscription);
   }
 
   private async goToPath(): Promise<void> {
-    const value = await vscode.window.showInputBox({
-      title: messages.gotoTitle,
-      prompt: messages.gotoPrompt,
-      placeHolder: messages.gotoPlaceholder,
-      validateInput: (text) => {
-        const trimmed = text.trim();
-        if (!trimmed || isAbsolutePath(expandHome(trimmed))) {
-          return undefined;
-        }
-        return messages.pathNotAbsolute;
-      },
-    });
-    if (value === undefined) {
+    const target = await promptGoto(this.cwd);
+    if (!target) {
       await this.focusList();
       return;
     }
-    const expanded = expandHome(value.trim());
-    if (!expanded || !isAbsolutePath(expanded)) {
-      void vscode.window.showErrorMessage(messages.pathNotAbsolute);
-      await this.focusList();
-      return;
+    if (target.kind === 'directory') {
+      await this.load(target.uri, this.memory.get(target.uri.toString()), { revealHidden: true, preview: true });
+    } else {
+      await this.load(target.dir, target.name, { revealHidden: true, preview: true });
     }
-    const uri = this.uriForPath(expanded);
-    let stat: vscode.FileStat;
-    try {
-      stat = await vscode.workspace.fs.stat(uri);
-    } catch {
-      void vscode.window.showErrorMessage(messages.pathNotFound(expanded));
-      await this.focusList();
-      return;
-    }
-    if ((stat.type & vscode.FileType.Directory) !== 0) {
-      const directory = withoutTrailingSlash(uri);
-      await this.load(directory, this.memory.get(directory.toString()), { revealHidden: true, preview: true });
-      await this.focusList();
-      return;
-    }
-    if ((stat.type & vscode.FileType.File) !== 0) {
-      const parent = parentPath(uri.path);
-      const name = baseName(uri.path);
-      if (!parent || !name) {
-        void vscode.window.showErrorMessage(messages.pathNotFound(expanded));
-        await this.focusList();
-        return;
-      }
-      await this.load(uri.with({ path: parent }), name, { revealHidden: true, preview: true });
-      await this.focusList();
-      return;
-    }
-    void vscode.window.showErrorMessage(messages.pathNotFound(expanded));
     await this.focusList();
-  }
-
-  private uriForPath(absolutePath: string): vscode.Uri {
-    if (this.cwd.scheme === 'file') {
-      return vscode.Uri.file(absolutePath);
-    }
-    const normalized = absolutePath.replace(/\\/g, '/');
-    const path = normalized.startsWith('/') ? normalized : `/${normalized}`;
-    return this.cwd.with({ path });
   }
 
   private atProjectRoot(): boolean {

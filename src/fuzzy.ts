@@ -383,3 +383,16 @@ export function fuzzyMatch(pattern: string, word: string): FuzzyHit | undefined 
   }
   return { score: score[0], positions };
 }
+
+export function rankNames(names: readonly string[], pattern: string): { index: number; positions: number[] }[] {
+  const ranked: { index: number; positions: number[]; score: number }[] = [];
+  for (let index = 0; index < names.length; index++) {
+    const hit = fuzzyMatch(pattern, names[index]);
+    if (!hit) {
+      continue;
+    }
+    ranked.push({ index, positions: hit.positions, score: hit.score });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  return ranked.map(({ index, positions }) => ({ index, positions }));
+}

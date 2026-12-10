@@ -26,7 +26,8 @@ flowchart LR
 | 文件 | 职责 |
 | --- | --- |
 | `src/extension.ts` | 注册 webview 视图和 `filewander:` 文档提供器。在 webview 出现之前先读一次目录。 |
-| `src/rangerProvider.ts` | 当前目录、选中项、导航、编辑器预览、跟随、新建、终端、转到路径，以及侧边栏的文件监视。 |
+| `src/rangerProvider.ts` | 当前目录、选中项、导航、编辑器预览、跟随，以及侧边栏的文件监视。新建和转到路径在对话框返回之后，由这里加载并预览。 |
+| `src/actions.ts` | 新建和转到路径的对话框与创建，以及在当前目录打开终端。 |
 | `src/page/` | 页面。`html.ts` 拼出 HTML：读入 `style.css` 和打包后的脚本，并内联 `markup.ts` 的正文。浏览器脚本单独做类型检查后打包成 `out/page.js`。 |
 | `src/protocol.ts` | 宿主和页面共用的按键表类型和消息。 |
 | `src/listing.ts` | 纯函数：条目种类、排序、标签、父路径，以及跟随该选中哪一行。 |

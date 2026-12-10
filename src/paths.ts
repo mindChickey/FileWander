@@ -1,6 +1,6 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
-import { Listed, parentPath } from './listing';
+import { Listed, baseName, parentPath } from './listing';
 
 export function sameDirectory(a: vscode.Uri, b: vscode.Uri): boolean {
   return a.scheme === b.scheme && a.authority === b.authority && trimSlash(a.path) === trimSlash(b.path);
@@ -55,6 +55,22 @@ export function trimSlash(path: string): string {
 
 export function isLocatable(uri: vscode.Uri): boolean {
   return uri.scheme === 'file' || uri.scheme === 'vscode-remote' || uri.scheme === 'vscode-vfs';
+}
+
+export function activeFileLocation(): { dir: vscode.Uri; name: string } | undefined {
+  const uri = vscode.window.activeTextEditor?.document.uri;
+  if (!uri || !isLocatable(uri)) {
+    return undefined;
+  }
+  const dirPath = parentPath(uri.path);
+  if (!dirPath) {
+    return undefined;
+  }
+  return { dir: uri.with({ path: dirPath }), name: baseName(uri.path) };
+}
+
+export function defaultDirectory(): vscode.Uri {
+  return vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
 }
 
 export function displayPath(uri: vscode.Uri): string {
