@@ -97,7 +97,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.disposeSubscriptions();
 
     webviewView.webview.options = { enableScripts: true };
-    webviewView.webview.html = getWebviewHtml(nonce(), this.openingPath(), readKeyMap());
+    webviewView.webview.html = getWebviewHtml(this.openingPath(), readKeyMap());
 
     this.subscriptions.push(
       webviewView.webview.onDidReceiveMessage((message: PageToHost) => {
@@ -800,13 +800,4 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       void this.view.webview.postMessage(state);
     }
   }
-}
-
-function nonce(): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let value = '';
-  for (let i = 0; i < 32; i++) {
-    value += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return value;
 }

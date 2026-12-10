@@ -3,7 +3,17 @@ import { join } from 'path';
 import type { KeyMap } from '../protocol';
 import { pageBody } from './markup';
 
-export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): string {
+function nonce(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let value = '';
+  for (let i = 0; i < 32; i++) {
+    value += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return value;
+}
+
+export function getWebviewHtml(initialPath = '', keys: KeyMap): string {
+  const nonce0 = nonce();
   const keyJson = embedJson(keys);
   const pageStyle = readFileSync(join(__dirname, 'style.css'), 'utf8');
   const script = readFileSync(join(__dirname, '..', 'page.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
@@ -20,7 +30,7 @@ ${pageStyle}
 </head>
 <body>
 ${pageBody(initialPath)}
-  <script nonce="${nonce}">
+  <script nonce="${nonce0}">
     var filewanderKeys = ${keyJson};
 ${script}
   </script>
