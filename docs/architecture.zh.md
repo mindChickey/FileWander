@@ -27,11 +27,13 @@ flowchart LR
 | --- | --- |
 | `src/extension.ts` | 注册 webview 视图和 `filewander:` 文档提供器。在 webview 出现之前先读一次目录。 |
 | `src/rangerProvider.ts` | 当前目录、选中项、导航、编辑器预览、跟随、新建、终端、转到路径，以及侧边栏的文件监视。 |
-| `src/webview.ts` | HTML 文档：顶栏、虚拟列表、过滤框、按键表和消息。 |
+| `src/webview.ts` | 拼出 HTML：读入样式和标记，并把打包后的页面脚本内联进去。 |
+| `src/page/` | 页面。`style.ts` 和 `markup.ts` 由宿主引用。其余是虚拟列表、过滤框和按键序列，单独做类型检查后打包成 `out/page.js`。 |
+| `src/protocol.ts` | 宿主和页面共用的按键表类型和消息。 |
 | `src/listing.ts` | 纯函数：条目种类、排序、标签、父路径，以及跟随该选中哪一行。 |
 | `src/directoryPreview.ts` | 目录列表的文本文档，以及刷新这些文档的监视器。 |
 | `src/fuzzy.ts` | 快速打开的打分器，从 VS Code 的 `filters.ts` 移植。 |
-| `src/keys.ts` | 把 `filewander.keys.*` 读成一张表。 |
+| `src/keys.ts` | 把 `filewander.keys.*` 读成一张表。动作名单在 `protocol.ts`。 |
 | `src/messages.ts` | 全部面向用户的英文字符串。 |
 
 只有 `RangerProvider` 保存当前打开的目录。`listing.ts` 不引用 VS Code。
@@ -101,7 +103,7 @@ webview 到宿主：
 
 `layoutList` 只绘制可见行，再加上八行预绘。行高取隐藏探针的高度，探针是 `--vscode-editor-font-size` 的 `1.5` 倍。占位元素撑起滚动高度。探针或列表尺寸变化时，`ResizeObserver` 重绘。数据变化时把选中项滚进可见区域。用户自己滚动时只重绘。
 
-标签写了两遍：`listing.ts` 的 `entryLabel`，以及页面脚本里的 `label`。种类字符串 `parent`、`dir`、`file`、`symlinkDir`、`symlinkFile` 是两边的约定。
+标签由 `listing.ts` 的 `entryLabel` 和 `entrySuffix` 生成。`..` 这一行仍然是 `..`。种类是 `Kind`：`parent`、`dir`、`file`、`symlinkDir`、`symlinkFile`。
 
 ## 编辑器预览
 
@@ -155,6 +157,6 @@ webview 到宿主：
 
 ## 类型检查不到的地方
 
-页面脚本是 `getWebviewHtml` 里的字符串。种类名、消息的 `type` 字符串和标签规则在那里又写了一遍。对不上也能编译。宿主的 `InboundMessage` 是一包可选字段，原因相同：webview 不是 TypeScript 调用方。
+页面脚本在 `src/page/`。它用自己的 tsconfig 做类型检查，再打包成 `out/page.js`，由 `getWebviewHtml` 内联。消息和按键表类型在 `protocol.ts`，宿主和页面共用。行标签用 `listing.ts` 的 `entryLabel` 和 `entrySuffix`。
 
 `_workbench.open` 是内部命令。只在预览编辑器被关闭时使用，因为公开的 `preview: true` 不能覆盖那个设置。

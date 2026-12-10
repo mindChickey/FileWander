@@ -58,85 +58,148 @@
       "properties": {
         "filewander.keys.up": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["ArrowUp", "k", "w"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "ArrowUp",
+            "k",
+            "w"
+          ],
           "description": "Move to the previous entry. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.down": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["ArrowDown", "j", "s"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "ArrowDown",
+            "j",
+            "s"
+          ],
           "description": "Move to the next entry. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.parent": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["ArrowLeft", "h", "a"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "ArrowLeft",
+            "h",
+            "a"
+          ],
           "description": "Open the parent directory. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.open": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["ArrowRight", "l", "d", "Enter"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "ArrowRight",
+            "l",
+            "d",
+            "Enter"
+          ],
           "description": "Open the selected file or directory. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.pageUp": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["PageUp", "K"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "PageUp",
+            "K"
+          ],
           "description": "Move up one page. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.pageDown": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["PageDown", "J"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "PageDown",
+            "J"
+          ],
           "description": "Move down one page. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.home": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["Home", "gg"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "Home",
+            "gg"
+          ],
           "description": "Move to the first entry. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.end": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["End", "G"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "End",
+            "G"
+          ],
           "description": "Move to the last entry. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.toggleHidden": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["."],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "."
+          ],
           "description": "Show or hide hidden entries. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.terminal": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["t"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "t"
+          ],
           "description": "Open a terminal in the current directory. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.filter": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["i"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "i"
+          ],
           "description": "Move focus to the name filter. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.create": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Create a file or directory in the current directory. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.follow": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Follow the active editor file. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.goto": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Go to an absolute path. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         }
@@ -145,14 +208,15 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "compile": "tsc -p ./ && tsc -p src/page --noEmit && esbuild src/page/main.ts --bundle --format=iife --outfile=out/page.js --target=es2022",
+    "watch": "tsc -watch -p ./ & esbuild src/page/main.ts --bundle --format=iife --outfile=out/page.js --target=es2022 --watch",
     "package": "vsce package"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
     "typescript": "^5.6.0"
   }
 }

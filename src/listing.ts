@@ -27,20 +27,24 @@ export function isPreviewDir(kind: Kind): boolean {
   return kind === 'dir' || kind === 'symlinkDir';
 }
 
+export function entrySuffix(kind: Kind): string {
+  if (kind === 'dir') {
+    return '/';
+  }
+  if (kind === 'symlinkDir') {
+    return '/@';
+  }
+  if (kind === 'symlinkFile') {
+    return '@';
+  }
+  return '';
+}
+
 export function entryLabel(entry: Listed): string {
   if (entry.kind === 'parent') {
     return '..';
   }
-  if (entry.kind === 'dir') {
-    return entry.name + '/';
-  }
-  if (entry.kind === 'symlinkDir') {
-    return entry.name + '/@';
-  }
-  if (entry.kind === 'symlinkFile') {
-    return entry.name + '@';
-  }
-  return entry.name;
+  return entry.name + entrySuffix(entry.kind);
 }
 
 export function formatListing(entries: Listed[]): string {

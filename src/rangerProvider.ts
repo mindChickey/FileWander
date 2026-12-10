@@ -16,32 +16,8 @@ import {
 } from './listing';
 import { readKeyMap } from './keys';
 import { messages } from './messages';
+import type { PageToHost, QueryMatch, ViewState } from './protocol';
 import { getWebviewHtml } from './webview';
-
-interface QueryMatch {
-  index: number;
-  positions: number[];
-}
-
-interface ViewState {
-  type: 'state';
-  cwd: string;
-  entries: Listed[];
-  index: number;
-  showHidden: boolean;
-  query: string;
-  matches: QueryMatch[] | null;
-  error?: string;
-}
-
-interface InboundMessage {
-  type: string;
-  delta?: number;
-  index?: number;
-  text?: string;
-  seq?: number;
-  fromQuery?: boolean;
-}
 
 const PreviewDelayMs = 80;
 const RefreshDelayMs = 120;
@@ -104,7 +80,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = getWebviewHtml(nonce(), this.openingPath(), readKeyMap());
 
     this.subscriptions.push(
-      webviewView.webview.onDidReceiveMessage((message: InboundMessage) => {
+      webviewView.webview.onDidReceiveMessage((message: PageToHost) => {
         void this.onMessage(message);
       }),
       webviewView.onDidChangeVisibility(() => {
@@ -260,7 +236,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  private async onMessage(message: InboundMessage): Promise<void> {
+  private async onMessage(message: PageToHost): Promise<void> {
     switch (message.type) {
       case 'focus':
       case 'blur':
