@@ -285,7 +285,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         this.setIndex(this.entries.length - 1, true);
         break;
       case 'parent':
-        await this.goParent();
+        if (!this.atProjectRoot()) {
+          await this.goParent();
+        }
         break;
       case 'goto':
         await this.goToPath();
@@ -576,6 +578,11 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     const normalized = absolutePath.replace(/\\/g, '/');
     const path = normalized.startsWith('/') ? normalized : `/${normalized}`;
     return this.cwd.with({ path });
+  }
+
+  private atProjectRoot(): boolean {
+    const folder = vscode.workspace.getWorkspaceFolder(this.cwd);
+    return folder !== undefined && sameDirectory(this.cwd, folder.uri);
   }
 
   private async goParent(): Promise<void> {
