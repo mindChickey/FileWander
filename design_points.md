@@ -1,3 +1,5 @@
+整理后的说明见 [设计要点](docs/design.zh.md)、[代码架构](docs/architecture.zh.md)、[用法](README.zh.md)。下面是对话里的原话。
+
 # 对话 1
 
 做一个vscode 扩展，用法像 ranger
