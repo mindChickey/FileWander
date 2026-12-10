@@ -1,6 +1,8 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
 import { DirectoryListingProvider, directoryPreviewUri } from './directoryPreview';
+import { ListingWatcher } from './directoryWatch';
+import { EditorPreview } from './editorPreview';
 import { fuzzyMatch } from './fuzzy';
 import {
   Listed,
@@ -16,11 +18,20 @@ import {
 } from './listing';
 import { readKeyMap } from './keys';
 import { messages } from './messages';
+import {
+  directoryKey,
+  displayPath,
+  expandHome,
+  isAbsolutePath,
+  isLocatable,
+  isNotFound,
+  parseNewName,
+  sameDirectory,
+  sameListing,
+  withoutTrailingSlash,
+} from './paths';
 import type { PageToHost, QueryMatch, ViewState } from './protocol';
 import { getWebviewHtml } from './page/html';
-
-const PreviewDelayMs = 80;
-const RefreshDelayMs = 120;
 
 export class RangerProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'filewander.ranger';
@@ -32,10 +43,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private initialFocusClaimed = false;
   private revealQueued = false;
   private loadToken = 0;
-  private previewToken = 0;
-  private previewHoldToken: number | undefined;
-  private previewTimer: ReturnType<typeof setTimeout> | undefined;
-  private previewQueue: Promise<void> = Promise.resolve();
   private pendingState: ViewState | undefined;
   private cwd: vscode.Uri = vscode.Uri.file(os.homedir());
   private entries: Listed[] = [];
@@ -45,13 +52,26 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private readonly memory = new Map<string, string>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private suppressFollowUri: string | undefined;
-  private watcher: vscode.Disposable | undefined;
-  private watchedKey: string | undefined;
-  private watchedUri: vscode.Uri | undefined;
-  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private loadingDepth = 0;
-  private fsDirty = false;
   private disposed = false;
+  private readonly editorPreview = new EditorPreview({
+    suppressFollow: (uri) => {
+      this.suppressFollowUri = uri;
+    },
+    suppressedUri: () => this.suppressFollowUri,
+    postHold: (hold) => {
+      this.postPreviewHold(hold);
+    },
+  });
+  private readonly listingWatcher = new ListingWatcher({
+    isBusy: () => this.loadingDepth > 0,
+    isDisposed: () => this.disposed,
+    hasView: () => this.view !== undefined,
+    onRefresh: () => {
+      const selectName = this.entries[this.index]?.name;
+      void this.load(this.cwd, selectName, { quiet: true });
+    },
+  });
   private prefetched: { key: string; showHidden: boolean; read: Promise<[string, vscode.FileType][]> } | undefined;
   private query = '';
   private querySeq = 0;
@@ -92,7 +112,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         if (this.view === webviewView) {
           this.view = undefined;
           this.ready = false;
-          this.disposeWatcher();
+          this.listingWatcher.dispose();
         }
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
@@ -117,23 +137,11 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private disposeSubscriptions(): void {
-    this.disposeWatcher();
+    this.listingWatcher.dispose();
     for (const subscription of this.subscriptions) {
       subscription.dispose();
     }
     this.subscriptions.length = 0;
-  }
-
-  private disposeWatcher(): void {
-    this.watcher?.dispose();
-    this.watcher = undefined;
-    this.watchedKey = undefined;
-    this.watchedUri = undefined;
-    this.fsDirty = false;
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = undefined;
-    }
   }
 
   private queueReveal(): void {
@@ -153,14 +161,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       if (sameDirectory(this.cwd, located.dir) && this.entries[this.index]?.name === located.name) {
         return;
       }
-      this.cancelPreview();
+      this.editorPreview.cancel();
       await this.load(located.dir, located.name, { revealHidden: true });
       return;
     }
     if (options?.fallback === false) {
       return;
     }
-    this.cancelPreview();
+    this.editorPreview.cancel();
     await this.load(this.defaultDirectory());
   }
 
@@ -202,7 +210,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
     const hidden = name !== '..' && name.startsWith('.') && !this.showHidden;
     if (hidden) {
-      this.cancelPreview();
+      this.editorPreview.cancel();
       await this.load(this.cwd, name, { revealHidden: true, selectOnlyIfPresent: true });
       return;
     }
@@ -211,7 +219,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.loadToken++;
-    this.cancelPreview();
+    this.editorPreview.cancel();
     this.setIndex(index, false);
   }
 
@@ -466,7 +474,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     if (!directory && opened) {
       const entry = this.entries[this.index];
       if (entry?.name === leaf && isFileKind(entry.kind)) {
-        await this.openFile(entry);
+        await this.editorPreview.open(vscode.Uri.joinPath(this.cwd, entry.name));
         return;
       }
     }
@@ -474,7 +482,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private openTerminal(): void {
-    this.cancelPreview();
+    this.editorPreview.cancel();
     const terminal = vscode.window.createTerminal({
       cwd: this.cwd,
       location: vscode.TerminalLocation.Editor,
@@ -595,7 +603,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       await this.enter(entry);
       return;
     }
-    await this.openFile(entry);
+    await this.editorPreview.open(vscode.Uri.joinPath(this.cwd, entry.name));
   }
 
   private async enter(entry: Listed): Promise<void> {
@@ -611,76 +619,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     await this.load(this.cwd, selectName, { preview: true });
   }
 
-  private watchCwd(uri: vscode.Uri): void {
-    if (this.disposed || !this.view) {
-      return;
-    }
-    const key = directoryKey(uri);
-    if (this.watcher && this.watchedKey === key) {
-      return;
-    }
-    this.watcher?.dispose();
-    this.watcher = undefined;
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = undefined;
-    }
-    this.fsDirty = false;
-    const base = uri.with({ path: trimSlash(uri.path) });
-    this.watchedKey = key;
-    this.watchedUri = base;
-    const listen = (changed: vscode.Uri) => {
-      this.noteListingEvent(changed);
-    };
-    const disposables: vscode.Disposable[] = [];
-    for (const pattern of ['*', '.*']) {
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(base, pattern),
-        false,
-        true,
-        false,
-      );
-      disposables.push(watcher, watcher.onDidCreate(listen), watcher.onDidDelete(listen));
-    }
-    this.watcher = vscode.Disposable.from(...disposables);
-  }
-
-  private noteListingEvent(target: vscode.Uri): void {
-    if (!this.watchedUri || !isImmediateChild(this.watchedUri, target)) {
-      return;
-    }
-    if (this.loadingDepth > 0) {
-      this.fsDirty = true;
-      return;
-    }
-    this.scheduleRefresh();
-  }
-
-  private scheduleRefresh(): void {
-    if (this.disposed || !this.view) {
-      return;
-    }
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-    }
-    this.refreshTimer = setTimeout(() => {
-      this.refreshTimer = undefined;
-      void this.refreshFromWatcher();
-    }, RefreshDelayMs);
-  }
-
-  private async refreshFromWatcher(): Promise<void> {
-    if (this.disposed || !this.view || !this.watcher) {
-      return;
-    }
-    if (this.loadingDepth > 0) {
-      this.fsDirty = true;
-      return;
-    }
-    const selectName = this.entries[this.index]?.name;
-    await this.load(this.cwd, selectName, { quiet: true });
-  }
-
   private async load(
     uri: vscode.Uri,
     selectName?: string,
@@ -688,7 +626,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   ): Promise<boolean> {
     const quiet = options?.quiet === true;
     if (!quiet && !options?.selectOnlyIfPresent) {
-      this.cancelPreview();
+      this.editorPreview.cancel();
     }
     this.loadingDepth++;
     try {
@@ -738,7 +676,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       }
       const selectionKept = applyName !== undefined && listed[nextIndex]?.name === applyName;
       if (!quiet || !selectionKept) {
-        this.cancelPreview();
+        this.editorPreview.cancel();
       }
       this.showHidden = showHidden;
       this.cwd = uri;
@@ -748,16 +686,15 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       this.remember();
       this.applyQueryToListing();
       this.postState();
-      this.watchCwd(uri);
+      this.listingWatcher.watch(uri);
       if (options?.preview) {
         this.schedulePreview();
       }
       return true;
     } finally {
       this.loadingDepth--;
-      if (this.loadingDepth === 0 && this.fsDirty && !this.disposed) {
-        this.fsDirty = false;
-        this.scheduleRefresh();
+      if (this.loadingDepth === 0) {
+        this.listingWatcher.flushIfDirty();
       }
     }
   }
@@ -784,170 +721,8 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private schedulePreview(): void {
-    this.cancelPreview();
     const entry = this.entries[this.index];
-    const uri = entry ? this.previewUri(entry) : undefined;
-    if (!uri) {
-      return;
-    }
-    const token = this.previewToken;
-    this.setPreviewHold(token);
-    this.previewTimer = setTimeout(() => {
-      this.previewQueue = this.previewQueue.then(() => this.previewFile(uri, token)).catch(() => undefined);
-    }, PreviewDelayMs);
-  }
-
-  private cancelPreview(): void {
-    if (this.previewTimer) {
-      clearTimeout(this.previewTimer);
-      this.previewTimer = undefined;
-    }
-    this.previewToken++;
-    this.releasePreviewHold();
-  }
-
-  private tabResource(tab: vscode.Tab): vscode.Uri | undefined {
-    const input = tab.input;
-    if (
-      input instanceof vscode.TabInputText ||
-      input instanceof vscode.TabInputCustom ||
-      input instanceof vscode.TabInputNotebook
-    ) {
-      return input.uri;
-    }
-    return undefined;
-  }
-
-  private sameResource(resource: vscode.Uri | undefined, uri: vscode.Uri): boolean {
-    return Boolean(resource && this.resourceKey(resource) === this.resourceKey(uri));
-  }
-
-  private resourceKey(uri: vscode.Uri): string {
-    return `${uri.scheme}\0${uri.authority}\0${uri.path}`;
-  }
-
-  private findTab(uri: vscode.Uri): vscode.Tab | undefined {
-    let preview: vscode.Tab | undefined;
-    for (const group of vscode.window.tabGroups.all) {
-      for (const tab of group.tabs) {
-        if (!this.sameResource(this.tabResource(tab), uri)) {
-          continue;
-        }
-        if (this.isFixedTab(tab)) {
-          return tab;
-        }
-        preview ??= tab;
-      }
-    }
-    return preview;
-  }
-
-  private findFixedTab(uri: vscode.Uri): vscode.Tab | undefined {
-    const tab = this.findTab(uri);
-    return tab && this.isFixedTab(tab) ? tab : undefined;
-  }
-
-  // A kept-open tab stays fixed. The pin icon counts too, even if the tab is still italic.
-  private isFixedTab(tab: vscode.Tab): boolean {
-    return !tab.isPreview || tab.isPinned;
-  }
-
-  private findPreviewTab(): vscode.Tab | undefined {
-    const active = vscode.window.tabGroups.activeTabGroup.tabs.find((tab) => tab.isPreview);
-    if (active) {
-      return active;
-    }
-    for (const group of vscode.window.tabGroups.all) {
-      const found = group.tabs.find((tab) => tab.isPreview);
-      if (found) {
-        return found;
-      }
-    }
-    return undefined;
-  }
-
-  private groupOf(tab: vscode.Tab | undefined): vscode.TabGroup | undefined {
-    if (!tab) {
-      return undefined;
-    }
-    return vscode.window.tabGroups.all.find((group) => group.tabs.includes(tab));
-  }
-
-  private isShowing(tab: vscode.Tab): boolean {
-    return Boolean(this.groupOf(tab)?.isActive && tab.isActive);
-  }
-
-  // `_workbench.open` counts columns from 0. `TabGroup.viewColumn` is a `ViewColumn`, which starts at 1.
-  private workbenchColumn(group: vscode.TabGroup | undefined): number {
-    if (!group || group.isActive) {
-      return vscode.ViewColumn.Active;
-    }
-    const column = group.viewColumn;
-    if (column >= vscode.ViewColumn.One) {
-      return column - 1;
-    }
-    return vscode.ViewColumn.Active;
-  }
-
-  private viewColumn(group: vscode.TabGroup | undefined): vscode.ViewColumn {
-    if (!group || group.isActive) {
-      return vscode.ViewColumn.Active;
-    }
-    return group.viewColumn;
-  }
-
-  private previewEnabled(): boolean {
-    return vscode.workspace.getConfiguration('workbench.editor').get<boolean>('enablePreview') !== false;
-  }
-
-  private async showDocument(
-    uri: vscode.Uri,
-    group: vscode.TabGroup | undefined,
-    preview: boolean,
-  ): Promise<boolean> {
-    this.suppressFollowUri = uri.toString();
-    try {
-      await vscode.window.showTextDocument(uri, {
-        preview,
-        preserveFocus: true,
-        viewColumn: this.viewColumn(group),
-      });
-      return true;
-    } catch {
-      if (this.suppressFollowUri === uri.toString()) {
-        this.suppressFollowUri = undefined;
-      }
-      return false;
-    }
-  }
-
-  // Public `preview: true` is ignored when the user has disabled preview editors.
-  private async openTransient(uri: vscode.Uri, group: vscode.TabGroup | undefined): Promise<boolean> {
-    this.suppressFollowUri = uri.toString();
-    try {
-      await vscode.commands.executeCommand('_workbench.open', uri, [
-        this.workbenchColumn(group),
-        { pinned: false, preserveFocus: true, transient: true },
-      ]);
-      return true;
-    } catch {
-      if (this.suppressFollowUri === uri.toString()) {
-        this.suppressFollowUri = undefined;
-      }
-      return false;
-    }
-  }
-
-  private async showPreview(uri: vscode.Uri): Promise<boolean> {
-    const fixedTab = this.findFixedTab(uri);
-    if (fixedTab) {
-      return this.isShowing(fixedTab) || this.showDocument(uri, this.groupOf(fixedTab), false);
-    }
-    const group = this.groupOf(this.findPreviewTab());
-    if (this.previewEnabled()) {
-      return this.showDocument(uri, group, true);
-    }
-    return this.openTransient(uri, group);
+    this.editorPreview.schedule(entry ? this.previewUri(entry) : undefined);
   }
 
   private claimInitialFocus(): void {
@@ -1000,55 +775,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private setPreviewHold(token: number): void {
-    this.previewHoldToken = token;
-    this.postPreviewHold(true);
-  }
-
-  private releasePreviewHold(token?: number): void {
-    if (this.previewHoldToken === undefined) {
-      return;
-    }
-    if (token !== undefined && this.previewHoldToken !== token) {
-      return;
-    }
-    this.previewHoldToken = undefined;
-    this.postPreviewHold(false);
-  }
-
-  private async previewFile(uri: vscode.Uri, token: number): Promise<void> {
-    if (token !== this.previewToken) {
-      return;
-    }
-    this.setPreviewHold(token);
-    try {
-      if (token !== this.previewToken) {
-        return;
-      }
-      await this.showPreview(uri);
-    } finally {
-      this.releasePreviewHold(token);
-    }
-  }
-
-  private async openFile(entry: Listed): Promise<void> {
-    this.cancelPreview();
-    const uri = vscode.Uri.joinPath(this.cwd, entry.name);
-    this.suppressFollowUri = uri.toString();
-    try {
-      await vscode.window.showTextDocument(uri, {
-        preview: false,
-        preserveFocus: false,
-      });
-      await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
-    } catch {
-      if (this.suppressFollowUri === uri.toString()) {
-        this.suppressFollowUri = undefined;
-      }
-      void vscode.window.showErrorMessage(messages.cannotOpen(entry.name));
-    }
-  }
-
   private postCursor(): void {
     if (this.pendingState) {
       this.pendingState = { ...this.pendingState, index: this.index };
@@ -1074,97 +800,6 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       void this.view.webview.postMessage(state);
     }
   }
-}
-
-function sameDirectory(a: vscode.Uri, b: vscode.Uri): boolean {
-  return a.scheme === b.scheme && a.authority === b.authority && trimSlash(a.path) === trimSlash(b.path);
-}
-
-function directoryKey(uri: vscode.Uri): string {
-  return `${uri.scheme}\0${uri.authority}\0${trimSlash(uri.path)}`;
-}
-
-function isImmediateChild(dir: vscode.Uri, target: vscode.Uri): boolean {
-  if (target.scheme !== dir.scheme || target.authority !== dir.authority) {
-    return false;
-  }
-  const parent = parentPath(target.path);
-  return parent !== undefined && trimSlash(parent) === trimSlash(dir.path);
-}
-
-function sameListing(a: Listed[], b: Listed[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i].name !== b[i].name || a[i].kind !== b[i].kind) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function expandHome(text: string): string {
-  if (text === '~') {
-    return os.homedir();
-  }
-  if (text.startsWith('~/') || text.startsWith('~\\')) {
-    return os.homedir() + text.slice(1);
-  }
-  return text;
-}
-
-function isAbsolutePath(text: string): boolean {
-  return text.startsWith('/') || text.startsWith('\\') || /^[a-zA-Z]:[\\/]/.test(text);
-}
-
-function withoutTrailingSlash(uri: vscode.Uri): vscode.Uri {
-  const path = trimSlash(uri.path);
-  return path === uri.path ? uri : uri.with({ path });
-}
-
-function trimSlash(path: string): string {
-  return path.length > 1 ? path.replace(/\/+$/, '') : path;
-}
-
-function isLocatable(uri: vscode.Uri): boolean {
-  return uri.scheme === 'file' || uri.scheme === 'vscode-remote' || uri.scheme === 'vscode-vfs';
-}
-
-function displayPath(uri: vscode.Uri): string {
-  const folder = vscode.workspace.getWorkspaceFolder(uri);
-  if (folder) {
-    const root = folder.uri.path.replace(/\/+$/, '');
-    const full = uri.path.replace(/\/+$/, '');
-    if (full === root) {
-      return folder.name;
-    }
-    if (full.startsWith(root + '/')) {
-      return full.slice(root.length + 1);
-    }
-  }
-  return uri.scheme === 'file' ? uri.fsPath : uri.path;
-}
-
-function parseNewName(text: string): { segments: string[]; directory: boolean } | undefined {
-  const trimmed = text.trim().replace(/\\/g, '/');
-  if (!trimmed || isAbsolutePath(trimmed)) {
-    return undefined;
-  }
-  const directory = trimmed.endsWith('/');
-  const body = directory ? trimmed.replace(/\/+$/, '') : trimmed;
-  if (!body) {
-    return undefined;
-  }
-  const segments = body.split('/');
-  if (segments.some((part) => !part || part === '.' || part === '..')) {
-    return undefined;
-  }
-  return { segments, directory };
-}
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof vscode.FileSystemError && error.code === 'FileNotFound';
 }
 
 function nonce(): string {
