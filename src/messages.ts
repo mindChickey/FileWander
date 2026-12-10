@@ -1,6 +1,6 @@
 export const messages = {
   create: 'New file or directory',
-  terminal: 'New terminal in this directory (u)',
+  terminal: 'New terminal in this directory',
   follow: 'Follow the current file',
   root: 'Go to workspace root',
   filter: 'Filter by name',

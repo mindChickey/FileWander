@@ -14,6 +14,7 @@ import {
   isPreviewDir,
   parentPath,
 } from './listing';
+import { readKeyMap } from './keys';
 import { messages } from './messages';
 import { getWebviewHtml } from './webview';
 
@@ -101,7 +102,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     this.disposeSubscriptions();
 
     webviewView.webview.options = { enableScripts: true };
-    webviewView.webview.html = getWebviewHtml(nonce(), this.openingPath());
+    webviewView.webview.html = getWebviewHtml(nonce(), this.openingPath(), readKeyMap());
 
     this.subscriptions.push(
       webviewView.webview.onDidReceiveMessage((message: InboundMessage) => {
@@ -121,6 +122,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         void this.onActiveEditorChanged(editor);
+      }),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (!event.affectsConfiguration('filewander.keys') || !this.view) {
+          return;
+        }
+        void this.view.webview.postMessage({ type: 'keys', keys: readKeyMap() });
       }),
     );
 
@@ -261,6 +268,9 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         break;
       case 'ready':
         this.ready = true;
+        if (this.view) {
+          void this.view.webview.postMessage({ type: 'keys', keys: readKeyMap() });
+        }
         if (this.pendingState && this.view) {
           void this.view.webview.postMessage(this.pendingState);
         }

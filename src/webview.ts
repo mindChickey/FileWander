@@ -1,10 +1,18 @@
+import { type KeyMap } from './keys';
 import { messages } from './messages';
 
-export function getWebviewHtml(nonce: string, initialPath = ''): string {
-  const copy = JSON.stringify({
+export function getWebviewHtml(nonce: string, initialPath = '', keys: KeyMap): string {
+  const copy = embedJson({
     noMatches: messages.noMatches,
     emptyDirectory: messages.emptyDirectory,
   });
+  const labels = embedJson({
+    create: messages.create,
+    terminal: messages.terminal,
+    follow: messages.follow,
+    workspaceRoot: messages.root,
+  });
+  const keyJson = embedJson(keys);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -171,6 +179,9 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const copy = ${copy};
+    const labels = ${labels};
+    const keyActions = ['up', 'down', 'parent', 'open', 'pageUp', 'pageDown', 'home', 'end', 'toggleHidden', 'terminal', 'filter', 'create', 'follow', 'workspaceRoot'];
+    let keys = normalizeKeys(${keyJson});
     const pathEl = document.getElementById('path');
     const createButton = document.getElementById('create');
     const terminalButton = document.getElementById('terminal');
@@ -201,7 +212,8 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     let armEnter = false;
     let blurTimer = 0;
     let previewHold = false;
-    let gTimer = 0;
+    let chord = [];
+    let chordTimer = 0;
 
     function label(entry) {
       if (entry.kind === 'parent') return '..';
@@ -505,9 +517,224 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       return Math.max(1, Math.floor(list.clientHeight / height) - 1);
     }
 
-    function clearG() {
-      clearTimeout(gTimer);
-      gTimer = 0;
+    function clearChord() {
+      clearTimeout(chordTimer);
+      chordTimer = 0;
+      chord = [];
+    }
+
+    function normalizeKeys(value) {
+      const next = {};
+      for (let i = 0; i < keyActions.length; i++) {
+        const action = keyActions[i];
+        const items = value && value[action];
+        const clean = [];
+        if (Array.isArray(items)) {
+          for (let j = 0; j < items.length; j++) {
+            if (typeof items[j] === 'string' && items[j].length > 0) {
+              clean.push(items[j]);
+            }
+          }
+        }
+        next[action] = clean;
+      }
+      return next;
+    }
+
+    function applyKeyTitles() {
+      createButton.title = labels.create + keyHint('create');
+      terminalButton.title = labels.terminal + keyHint('terminal');
+      followButton.title = labels.follow + keyHint('follow');
+      rootButton.title = labels.workspaceRoot + keyHint('workspaceRoot');
+    }
+
+    function keyHint(action) {
+      const values = keys[action] || [];
+      if (!values.length) {
+        return '';
+      }
+      return ' (' + values.join(', ') + ')';
+    }
+
+    function isNamedKey(binding) {
+      if (binding === 'ArrowUp' || binding === 'ArrowDown' || binding === 'ArrowLeft' || binding === 'ArrowRight') {
+        return true;
+      }
+      if (binding === 'Enter' || binding === 'Home' || binding === 'End' || binding === 'PageUp' || binding === 'PageDown') {
+        return true;
+      }
+      if (binding === 'Escape' || binding === 'Tab' || binding === 'Backspace' || binding === 'Delete' || binding === 'Insert') {
+        return true;
+      }
+      return /^F([1-9]|1[0-2])$/.test(binding);
+    }
+
+    function bindingSteps(binding) {
+      if (isNamedKey(binding) || Array.from(binding).length <= 1) {
+        return [binding];
+      }
+      return Array.from(binding);
+    }
+
+    function listedBindings() {
+      const list = [];
+      for (let i = 0; i < keyActions.length; i++) {
+        const action = keyActions[i];
+        const values = keys[action] || [];
+        for (let j = 0; j < values.length; j++) {
+          list.push({ action: action, steps: bindingSteps(values[j]) });
+        }
+      }
+      return list;
+    }
+
+    function sameSteps(left, right) {
+      if (left.length !== right.length) {
+        return false;
+      }
+      for (let i = 0; i < left.length; i++) {
+        if (left[i] !== right[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function startsWithSteps(steps, prefix) {
+      if (steps.length < prefix.length) {
+        return false;
+      }
+      for (let i = 0; i < prefix.length; i++) {
+        if (steps[i] !== prefix[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function findExact(steps) {
+      const list = listedBindings();
+      for (let i = 0; i < list.length; i++) {
+        if (sameSteps(list[i].steps, steps)) {
+          return list[i].action;
+        }
+      }
+      return '';
+    }
+
+    function hasPrefix(steps) {
+      const list = listedBindings();
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].steps.length > steps.length && startsWithSteps(list[i].steps, steps)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function runAction(action) {
+      clearChord();
+      if (action === 'up') {
+        vscode.postMessage({ type: 'move', delta: -1 });
+        return;
+      }
+      if (action === 'down') {
+        vscode.postMessage({ type: 'move', delta: 1 });
+        return;
+      }
+      if (action === 'parent') {
+        vscode.postMessage({ type: 'parent' });
+        return;
+      }
+      if (action === 'open') {
+        vscode.postMessage({ type: 'activate' });
+        return;
+      }
+      if (action === 'pageUp') {
+        vscode.postMessage({ type: 'move', delta: -pageSize() });
+        return;
+      }
+      if (action === 'pageDown') {
+        vscode.postMessage({ type: 'move', delta: pageSize() });
+        return;
+      }
+      if (action === 'home') {
+        vscode.postMessage({ type: 'home' });
+        return;
+      }
+      if (action === 'end') {
+        vscode.postMessage({ type: 'end' });
+        return;
+      }
+      if (action === 'toggleHidden') {
+        vscode.postMessage({ type: 'toggleHidden' });
+        return;
+      }
+      if (action === 'terminal') {
+        vscode.postMessage({ type: 'terminal' });
+        return;
+      }
+      if (action === 'filter') {
+        queryMode = true;
+        queryInput.focus();
+        return;
+      }
+      if (action === 'create') {
+        vscode.postMessage({ type: 'create' });
+        return;
+      }
+      if (action === 'follow') {
+        vscode.postMessage({ type: 'follow' });
+        return;
+      }
+      if (action === 'workspaceRoot') {
+        if (rootButton.disabled) {
+          return;
+        }
+        vscode.postMessage({ type: 'workspaceRoot' });
+      }
+    }
+
+    function expireChord() {
+      const pending = chord.slice();
+      clearChord();
+      const action = findExact(pending);
+      if (action) {
+        runAction(action);
+      }
+    }
+
+    function armChord(steps) {
+      clearTimeout(chordTimer);
+      chord = steps;
+      chordTimer = setTimeout(expireChord, 200);
+    }
+
+    function handleKey(key) {
+      const next = chord.concat([key]);
+      const exact = findExact(next);
+      const prefix = hasPrefix(next);
+      if (chord.length) {
+        if (prefix) {
+          armChord(next);
+          return true;
+        }
+        if (exact) {
+          runAction(exact);
+          return true;
+        }
+        clearChord();
+        return handleKey(key);
+      }
+      if (prefix) {
+        armChord(next);
+        return true;
+      }
+      if (exact) {
+        runAction(exact);
+        return true;
+      }
+      return false;
     }
 
     function claimFocus() {
@@ -541,6 +768,12 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     window.addEventListener('message', function (event) {
       const message = event.data;
       if (!message) {
+        return;
+      }
+      if (message.type === 'keys') {
+        keys = normalizeKeys(message.keys);
+        clearChord();
+        applyKeyTitles();
         return;
       }
       if (message.type === 'previewHold') {
@@ -653,6 +886,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     });
 
     queryInput.addEventListener('focus', function () {
+      clearChord();
       queryMode = true;
       document.body.classList.add('focused');
       vscode.postMessage({ type: 'focus' });
@@ -670,6 +904,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       }
       const key = event.key;
       if (event.target === queryInput) {
+        clearChord();
         if (key === 'Escape') {
           event.preventDefault();
           leaveQuery();
@@ -696,81 +931,8 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         }
         return;
       }
-      if (key === 'ArrowUp' || key === 'k' || key === 'w') {
+      if (handleKey(key)) {
         event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'move', delta: -1 });
-        return;
-      }
-      if (key === 'ArrowDown' || key === 'j' || key === 's') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'move', delta: 1 });
-        return;
-      }
-      if (key === 'ArrowLeft' || key === 'h' || key === 'a') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'parent' });
-        return;
-      }
-      if (key === 'ArrowRight' || key === 'l' || key === 'd' || key === 'Enter') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'activate' });
-        return;
-      }
-      if (key === '.') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'toggleHidden' });
-        return;
-      }
-      if (key === 'PageUp' || key === 'K') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'move', delta: -pageSize() });
-        return;
-      }
-      if (key === 'PageDown' || key === 'J') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'move', delta: pageSize() });
-        return;
-      }
-      if (key === 'Home') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'home' });
-        return;
-      }
-      if (key === 'End' || key === 'G') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'end' });
-        return;
-      }
-      if (key === 'g') {
-        event.preventDefault();
-        if (gTimer) {
-          clearG();
-          vscode.postMessage({ type: 'home' });
-          return;
-        }
-        gTimer = setTimeout(clearG, 200);
-        return;
-      }
-      if (key === 'u') {
-        event.preventDefault();
-        clearG();
-        vscode.postMessage({ type: 'terminal' });
-        return;
-      }
-      if (key === 'i') {
-        event.preventDefault();
-        clearG();
-        queryMode = true;
-        queryInput.focus();
       }
     });
 
@@ -817,11 +979,16 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     });
     listObserver.observe(list);
 
+    applyKeyTitles();
     vscode.postMessage({ type: 'ready' });
     claimFocus();
   </script>
 </body>
 </html>`;
+}
+
+function embedJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
 function escapeHtml(text: string): string {
