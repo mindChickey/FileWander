@@ -2,7 +2,7 @@
   "name": "filewander",
   "displayName": "FileWander",
   "description": "Browse the current directory in the sidebar with ranger-style keys.",
-  "icon": "media/icon.svg",
+  "icon": "media/icon.png",
   "version": "0.1.0",
   "publisher": "filewander",
   "license": "MIT",
@@ -12,6 +12,18 @@
   "categories": [
     "Other"
   ],
+  "keywords": [
+    "ranger",
+    "file manager"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
   "activationEvents": [
     "onView:filewander.ranger"
   ],
@@ -132,12 +144,15 @@
     }
   },
   "scripts": {
+    "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^5.6.0"
   }
 }

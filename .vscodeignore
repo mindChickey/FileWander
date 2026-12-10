@@ -4,3 +4,6 @@ tsconfig.json
 .gitignore
 node_modules/**
 .vscode/**
+design_points.md
+TODO.md
+scripts/

@@ -1,6 +1,6 @@
 # FileWander
 
-[中文](README.zh.md) · [Architecture](docs/architecture.md) · [Design](docs/design.md)
+[中文](README.zh.md) · [Architecture](docs/architecture.zh.md) · [Design](docs/design.zh.md)
 
 A sidebar for the current directory. Keys are close to [ranger](https://github.com/ranger/ranger). The editor shows the preview. Focus stays in the sidebar until a file is opened for editing, or a terminal is opened.
 
