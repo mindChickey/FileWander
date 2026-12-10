@@ -72,19 +72,38 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       flex: 1;
       min-height: 0;
       margin: 0;
-      padding: 4px 0;
       overflow: auto;
       outline: none;
     }
+    #row-probe {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: calc(var(--vscode-editor-font-size, 14px) * 1.5);
+      overflow: hidden;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    #list-spacer {
+      width: 100%;
+    }
+    #list-window {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+    }
     .row {
+      box-sizing: border-box;
       padding: 0 10px;
-      line-height: 22px;
+      font-size: var(--vscode-editor-font-size);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       cursor: pointer;
     }
-    .row.dir {
+    .row.dir:not(.selected) {
       color: var(--vscode-textLink-foreground);
     }
     .row.selected {
@@ -97,7 +116,13 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     }
     .match {
       font-weight: 700;
-      color: #e8922a;
+      color: var(--vscode-list-highlightForeground);
+    }
+    .row.selected .match {
+      color: inherit;
+    }
+    body.focused .row.selected .match {
+      color: var(--vscode-list-focusHighlightForeground);
     }
     #query {
       flex: none;
@@ -131,7 +156,11 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     <button id="root" type="button" title="回到项目主目录" disabled>⌂</button>
   </div>
   <div id="note" hidden></div>
-  <div id="list" tabindex="0"></div>
+  <div id="list" tabindex="0">
+    <div id="row-probe" aria-hidden="true"></div>
+    <div id="list-spacer"></div>
+    <div id="list-window"></div>
+  </div>
   <input id="query" type="text" spellcheck="false" autocomplete="off" placeholder="匹配文件名" aria-label="匹配文件名" />
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
@@ -142,10 +171,21 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     const rootButton = document.getElementById('root');
     const noteEl = document.getElementById('note');
     const list = document.getElementById('list');
+    const rowProbe = document.getElementById('row-probe');
+    const listSpacer = document.getElementById('list-spacer');
+    const listWindow = document.getElementById('list-window');
     const queryInput = document.getElementById('query');
-    const rowHeight = 22;
+    const listPad = 4;
+    const overscan = 8;
 
     let state = { cwd: '', entries: [], index: 0, showHidden: false, error: '', canGoRoot: false, query: '', matches: null };
+    let rowHeightPx = 0;
+    let paintedStart = -1;
+    let paintedEnd = -1;
+    let paintedHeight = 0;
+    let suppressScroll = false;
+    let scrollScheduled = false;
+    let layingOut = false;
     let activeMatches = null;
     let queryMode = false;
     let retainQuery = false;
@@ -218,25 +258,157 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       return rows;
     }
 
-    function paintSelection() {
-      const rows = list.children;
-      let selected = null;
+    function findVisible(rows) {
       for (let i = 0; i < rows.length; i++) {
-        const on = Number(rows[i].dataset.index) === state.index;
-        rows[i].classList.toggle('selected', on);
-        if (on) {
-          selected = rows[i];
+        if (rows[i].index === state.index) {
+          return i;
         }
       }
-      if (!selected) {
+      return -1;
+    }
+
+    function measureRowHeight() {
+      const height = rowProbe.offsetHeight;
+      if (height > 0) {
+        rowHeightPx = height;
+        return height;
+      }
+      const font = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--vscode-editor-font-size'));
+      if (font > 0) {
+        rowHeightPx = Math.round(font * 1.5);
+        return rowHeightPx;
+      }
+      if (rowHeightPx > 0) {
+        return rowHeightPx;
+      }
+      rowHeightPx = 21;
+      return rowHeightPx;
+    }
+
+    function setScrollTop(value) {
+      const next = value < 0 ? 0 : value;
+      if (list.scrollTop === next) {
         return;
       }
-      const top = selected.offsetTop;
-      const bottom = top + selected.offsetHeight;
+      suppressScroll = true;
+      list.scrollTop = next;
+      suppressScroll = false;
+    }
+
+    function rowTop(index, height) {
+      return listPad + index * height;
+    }
+
+    function ensureSelectionVisible(rows, height) {
+      const index = findVisible(rows);
+      if (index < 0 || height <= 0 || list.clientHeight <= 0) {
+        return;
+      }
+      const top = rowTop(index, height);
+      const bottom = top + height;
       if (top < list.scrollTop) {
-        list.scrollTop = top;
+        setScrollTop(top);
       } else if (bottom > list.scrollTop + list.clientHeight) {
-        list.scrollTop = bottom - list.clientHeight;
+        setScrollTop(bottom - list.clientHeight);
+      }
+    }
+
+    function selectionOutside(rows, height) {
+      const index = findVisible(rows);
+      if (index < 0 || height <= 0 || list.clientHeight <= 0) {
+        return false;
+      }
+      const top = rowTop(index, height);
+      const bottom = top + height;
+      return top < list.scrollTop || bottom > list.scrollTop + list.clientHeight;
+    }
+
+    function windowRange(count, height) {
+      if (count === 0 || height <= 0) {
+        return { start: 0, end: 0 };
+      }
+      const viewTop = list.scrollTop - listPad;
+      const viewBottom = list.scrollTop + list.clientHeight - listPad;
+      let start = Math.floor(viewTop / height) - overscan;
+      let end = Math.ceil(viewBottom / height) + overscan;
+      if (start < 0) {
+        start = 0;
+      }
+      if (end > count) {
+        end = count;
+      }
+      if (end < start) {
+        end = start;
+      }
+      return { start: start, end: end };
+    }
+
+    function paintSelectionClasses() {
+      const nodes = listWindow.children;
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].classList.toggle('selected', Number(nodes[i].dataset.index) === state.index);
+      }
+    }
+
+    function createRow(item, height) {
+      const row = document.createElement('div');
+      row.className = 'row' + (isDir(item.entry.kind) ? ' dir' : '') + (item.index === state.index ? ' selected' : '');
+      row.dataset.index = String(item.index);
+      row.title = item.entry.name;
+      row.style.height = height + 'px';
+      row.style.lineHeight = height + 'px';
+      fillRow(row, item.entry, item.positions);
+      row.addEventListener('mousedown', function (event) {
+        if (document.activeElement === queryInput) {
+          event.preventDefault();
+        }
+      });
+      row.addEventListener('click', function () {
+        vscode.postMessage({ type: 'select', index: item.index });
+      });
+      row.addEventListener('dblclick', function () {
+        if (queryMode) {
+          submitQuery(item.index);
+          return;
+        }
+        vscode.postMessage({ type: 'activate', index: item.index });
+      });
+      return row;
+    }
+
+    function layoutList(force, pinSelection) {
+      if (layingOut) {
+        return;
+      }
+      layingOut = true;
+      try {
+        const height = measureRowHeight();
+        const rows = visibleRows();
+        const contentHeight = listPad * 2 + rows.length * height;
+        listSpacer.style.height = contentHeight + 'px';
+        if (pinSelection) {
+          ensureSelectionVisible(rows, height);
+        }
+        const maxScroll = Math.max(0, contentHeight - list.clientHeight);
+        if (list.scrollTop > maxScroll) {
+          setScrollTop(maxScroll);
+        }
+        const range = windowRange(rows.length, height);
+        if (!force && range.start === paintedStart && range.end === paintedEnd && height === paintedHeight) {
+          paintSelectionClasses();
+          return;
+        }
+        paintedStart = range.start;
+        paintedEnd = range.end;
+        paintedHeight = height;
+        listWindow.style.top = (listPad + range.start * height) + 'px';
+        const fragment = document.createDocumentFragment();
+        for (let i = range.start; i < range.end; i++) {
+          fragment.appendChild(createRow(rows[i], height));
+        }
+        listWindow.replaceChildren(fragment);
+      } finally {
+        layingOut = false;
       }
     }
 
@@ -261,32 +433,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
         noteEl.textContent = '';
       }
 
-      const fragment = document.createDocumentFragment();
-      visibleRows().forEach(function (item) {
-        const row = document.createElement('div');
-        row.className = 'row' + (isDir(item.entry.kind) ? ' dir' : '') + (item.index === state.index ? ' selected' : '');
-        row.dataset.index = String(item.index);
-        row.title = item.entry.name;
-        fillRow(row, item.entry, item.positions);
-        row.addEventListener('mousedown', function (event) {
-          if (document.activeElement === queryInput) {
-            event.preventDefault();
-          }
-        });
-        row.addEventListener('click', function () {
-          vscode.postMessage({ type: 'select', index: item.index });
-        });
-        row.addEventListener('dblclick', function () {
-          if (queryMode) {
-            submitQuery(item.index);
-            return;
-          }
-          vscode.postMessage({ type: 'activate', index: item.index });
-        });
-        fragment.appendChild(row);
-      });
-      list.replaceChildren(fragment);
-      paintSelection();
+      layoutList(true, true);
     }
 
     function filterReady() {
@@ -331,25 +478,23 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
     }
 
     function moveVisible(delta) {
-      const rows = list.children;
+      const rows = visibleRows();
       if (!rows.length) {
         return;
       }
-      let current = -1;
-      for (let i = 0; i < rows.length; i++) {
-        if (Number(rows[i].dataset.index) === state.index) {
-          current = i;
-          break;
-        }
-      }
+      const current = findVisible(rows);
       const next = current < 0
         ? (delta > 0 ? 0 : rows.length - 1)
         : Math.max(0, Math.min(rows.length - 1, current + delta));
-      vscode.postMessage({ type: 'select', index: Number(rows[next].dataset.index) });
+      vscode.postMessage({ type: 'select', index: rows[next].index });
     }
 
     function pageSize() {
-      return Math.max(1, Math.floor(list.clientHeight / rowHeight) - 1);
+      const height = measureRowHeight();
+      if (height <= 0) {
+        return 1;
+      }
+      return Math.max(1, Math.floor(list.clientHeight / height) - 1);
     }
 
     function clearG() {
@@ -405,7 +550,7 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       }
       if (message.type === 'cursor') {
         state.index = message.index;
-        paintSelection();
+        layoutList(false, true);
         return;
       }
       if (message.type === 'filter') {
@@ -614,6 +759,30 @@ export function getWebviewHtml(nonce: string, initialPath = ''): string {
       }
       vscode.postMessage({ type: 'workspaceRoot' });
     });
+
+    list.addEventListener('scroll', function () {
+      if (suppressScroll || scrollScheduled) {
+        return;
+      }
+      scrollScheduled = true;
+      requestAnimationFrame(function () {
+        scrollScheduled = false;
+        layoutList(false, false);
+      });
+    });
+
+    const rowObserver = new ResizeObserver(function () {
+      const next = rowProbe.offsetHeight;
+      if (next > 0 && next !== paintedHeight) {
+        layoutList(true, true);
+      }
+    });
+    rowObserver.observe(rowProbe);
+
+    const listObserver = new ResizeObserver(function () {
+      layoutList(false, selectionOutside(visibleRows(), measureRowHeight()));
+    });
+    listObserver.observe(list);
 
     vscode.postMessage({ type: 'ready' });
     claimFocus();
