@@ -208,8 +208,8 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./ && tsc -p src/page --noEmit && esbuild src/page/main.ts --bundle --format=iife --outfile=out/page.js --target=es2022",
-    "watch": "tsc -watch -p ./ & esbuild src/page/main.ts --bundle --format=iife --outfile=out/page.js --target=es2022 --watch",
+    "compile": "tsc -p ./ && tsc -p src/page --noEmit && esbuild src/page/main.ts --bundle --format=iife --outfile=out/page.js --target=es2022 && esbuild src/page/style.css --outfile=out/page/style.css",
+    "watch": "tsc -watch -p ./ & esbuild src/page/main.ts --bundle --format=iife --outfile=out/page.js --target=es2022 --watch & esbuild src/page/style.css --outfile=out/page/style.css --watch",
     "package": "vsce package"
   },
   "devDependencies": {
