@@ -184,7 +184,9 @@
           "items": {
             "type": "string"
           },
-          "default": [],
+          "default": [
+            "n"
+          ],
           "description": "Create a file or directory in the current directory. Each item is a KeyboardEvent.key value. A longer item that is not a named key, such as gg, is a key sequence."
         },
         "filewander.keys.follow": {

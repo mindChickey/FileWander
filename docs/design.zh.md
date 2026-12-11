@@ -76,7 +76,7 @@ FileWander 不写入 `workbench.editor.enablePreview`。用户开着预览编辑
 
 ## 按键是数据
 
-每个动作都是一项设置 `filewander.keys.<动作>`，值是一组按键字符串。默认值对应 ranger 的 `hjkl`，加上 `wasd`，再加上文件列表本来就有的键：方向键、Home、End、Page Up、Page Down 和 Enter。`gg` 和 `G` 是序列。新建、跟随和转到路径默认为空列表，因为它们已经有顶栏按钮；用户可以加键，而不必改代码。
+每个动作都是一项设置 `filewander.keys.<动作>`，值是一组按键字符串。默认值对应 ranger 的 `hjkl`，加上 `wasd`，再加上文件列表本来就有的键：方向键、Home、End、Page Up、Page Down 和 Enter。`gg` 和 `G` 是序列。新建默认是 `n`。跟随和转到路径默认为空列表，因为它们已经有顶栏按钮；用户可以加键，而不必改代码。
 
 页面在启动时，以及设置变化时，读取这张表。按钮的提示里带上当前按键。过滤框自己的键是固定的，因此把「上」重新绑定也不会把用户困在输入框里。
 
