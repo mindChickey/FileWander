@@ -8,7 +8,7 @@ import { rankNames } from './fuzzy';
 import {
   Listed,
   baseName,
-  buildEntries,
+  entriesFromRaw,
   followEntryName,
   indexForName,
   isDirKind,
@@ -16,6 +16,7 @@ import {
   isFsRoot,
   isPreviewDir,
   parentPath,
+  sameListing,
 } from './listing';
 import { readKeyMap } from './keys';
 import { messages } from './messages';
@@ -26,7 +27,6 @@ import {
   displayPath,
   isLocatable,
   sameDirectory,
-  sameListing,
 } from './paths';
 import type { PageToHost, QueryMatch, ViewState } from './protocol';
 import { getWebviewHtml } from './page/html';
@@ -39,6 +39,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private ready = false;
   private initialFocusClaimed = false;
+  private focusClaimTimer: ReturnType<typeof setTimeout> | undefined;
   private revealQueued = false;
   private loadToken = 0;
   private pendingState: ViewState | undefined;
@@ -110,6 +111,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         if (this.view === webviewView) {
           this.view = undefined;
           this.ready = false;
+          this.clearFocusClaim();
           this.listingWatcher.dispose();
         }
       }),
@@ -131,10 +133,12 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   dispose(): void {
     this.disposed = true;
+    this.editorPreview.cancel();
     this.disposeSubscriptions();
   }
 
   private disposeSubscriptions(): void {
+    this.clearFocusClaim();
     this.listingWatcher.dispose();
     for (const subscription of this.subscriptions) {
       subscription.dispose();
@@ -497,10 +501,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
         if (this.disposed || token !== this.loadToken) {
           return false;
         }
-        listed = buildEntries(
-          raw.map(([name, type]) => ({ name, type })),
-          { showHidden, includeParent: !isFsRoot(uri.path) },
-        );
+        listed = entriesFromRaw(raw, { showHidden, includeParent: !isFsRoot(uri.path) });
       } catch {
         if (this.disposed || token !== this.loadToken) {
           return false;
@@ -590,14 +591,32 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
     this.initialFocusClaimed = true;
     view.show(false);
+    this.claimFocus(view);
+  }
+
+  private claimFocus(view: vscode.WebviewView): void {
+    if (this.view !== view || !view.visible) {
+      return;
+    }
     const claim = () => {
-      if (this.view !== view || !view.visible) {
+      if (this.disposed || this.view !== view || !view.visible) {
         return;
       }
       void view.webview.postMessage({ type: 'claimFocus' });
     };
     claim();
-    setTimeout(claim, 50);
+    this.clearFocusClaim();
+    this.focusClaimTimer = setTimeout(() => {
+      this.focusClaimTimer = undefined;
+      claim();
+    }, 50);
+  }
+
+  private clearFocusClaim(): void {
+    if (this.focusClaimTimer) {
+      clearTimeout(this.focusClaimTimer);
+      this.focusClaimTimer = undefined;
+    }
   }
 
   private async focusSidebar(): Promise<void> {
@@ -614,14 +633,7 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       return;
     }
     await this.focusSidebar();
-    const claim = () => {
-      if (this.view !== view || !view.visible) {
-        return;
-      }
-      void view.webview.postMessage({ type: 'claimFocus' });
-    };
-    claim();
-    setTimeout(claim, 50);
+    this.claimFocus(view);
   }
 
   private postPreviewHold(hold: boolean): void {

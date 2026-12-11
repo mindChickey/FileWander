@@ -40,6 +40,7 @@ export const session = {
   paintedStart: -1,
   paintedEnd: -1,
   paintedHeight: 0,
+  paintedSignature: '',
   suppressScroll: false,
   scrollScheduled: false,
   layingOut: false,

@@ -38,7 +38,7 @@ interface ScoreOptions {
 
 const defaultOptions: ScoreOptions = { firstMatchCanBeWeak: false, boostFullMatch: true };
 
-export interface FuzzyHit {
+interface FuzzyHit {
   score: number;
   positions: number[];
 }
@@ -363,7 +363,7 @@ function fuzzyScore(
   return result;
 }
 
-export function fuzzyMatch(pattern: string, word: string): FuzzyHit | undefined {
+function fuzzyMatch(pattern: string, word: string): FuzzyHit | undefined {
   if (!pattern || !word) {
     return undefined;
   }

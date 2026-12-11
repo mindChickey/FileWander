@@ -69,7 +69,9 @@ interface ListedBinding {
   steps: string[];
 }
 
-function listedBindings(): ListedBinding[] {
+let cachedBindings: ListedBinding[] | undefined;
+
+function collectBindings(): ListedBinding[] {
   const list: ListedBinding[] = [];
   const keys = session.keys;
   for (let i = 0; i < keyActions.length; i++) {
@@ -80,6 +82,18 @@ function listedBindings(): ListedBinding[] {
     }
   }
   return list;
+}
+
+function listedBindings(): ListedBinding[] {
+  if (!cachedBindings) {
+    cachedBindings = collectBindings();
+  }
+  return cachedBindings;
+}
+
+export function installKeys(value: Partial<KeyMap> | null | undefined): void {
+  session.keys = normalizeKeys(value);
+  cachedBindings = collectBindings();
 }
 
 function sameSteps(left: string[], right: string[]): boolean {
@@ -126,7 +140,18 @@ function hasPrefix(steps: string[]): boolean {
   return false;
 }
 
-function runAction(action: KeyAction): void {
+const directPosts = {
+  parent: () => post({ type: 'parent' }),
+  home: () => post({ type: 'home' }),
+  end: () => post({ type: 'end' }),
+  toggleHidden: () => post({ type: 'toggleHidden' }),
+  terminal: () => post({ type: 'terminal' }),
+  create: () => post({ type: 'create' }),
+  follow: () => post({ type: 'follow' }),
+  goto: () => post({ type: 'goto' }),
+};
+
+export function runAction(action: KeyAction): void {
   clearChord();
   if (action === 'up') {
     post({ type: 'move', delta: -1 });
@@ -134,14 +159,6 @@ function runAction(action: KeyAction): void {
   }
   if (action === 'down') {
     post({ type: 'move', delta: 1 });
-    return;
-  }
-  if (action === 'parent') {
-    post({ type: 'parent' });
-    return;
-  }
-  if (action === 'open') {
-    post({ type: 'activate' });
     return;
   }
   if (action === 'pageUp') {
@@ -152,38 +169,16 @@ function runAction(action: KeyAction): void {
     post({ type: 'move', delta: pageSize() });
     return;
   }
-  if (action === 'home') {
-    post({ type: 'home' });
-    return;
-  }
-  if (action === 'end') {
-    post({ type: 'end' });
-    return;
-  }
-  if (action === 'toggleHidden') {
-    post({ type: 'toggleHidden' });
-    return;
-  }
-  if (action === 'terminal') {
-    post({ type: 'terminal' });
-    return;
-  }
   if (action === 'filter') {
     session.queryMode = true;
     els().queryInput.focus();
     return;
   }
-  if (action === 'create') {
-    post({ type: 'create' });
+  if (action === 'open') {
+    post({ type: 'activate' });
     return;
   }
-  if (action === 'follow') {
-    post({ type: 'follow' });
-    return;
-  }
-  if (action === 'goto') {
-    post({ type: 'goto' });
-  }
+  directPosts[action]();
 }
 
 function expireChord(): void {

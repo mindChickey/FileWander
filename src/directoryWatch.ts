@@ -3,6 +3,23 @@ import { directoryKey, isImmediateChild, trimSlash } from './paths';
 
 const RefreshDelayMs = 120;
 
+export function watchImmediateChildren(
+  base: vscode.Uri,
+  onChange: (changed: vscode.Uri) => void,
+): vscode.Disposable {
+  const disposables: vscode.Disposable[] = [];
+  for (const pattern of ['*', '.*']) {
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(base, pattern),
+      false,
+      true,
+      false,
+    );
+    disposables.push(watcher, watcher.onDidCreate(onChange), watcher.onDidDelete(onChange));
+  }
+  return vscode.Disposable.from(...disposables);
+}
+
 export interface ListingWatchHooks {
   isBusy(): boolean;
   isDisposed(): boolean;
@@ -37,20 +54,9 @@ export class ListingWatcher {
     const base = uri.with({ path: trimSlash(uri.path) });
     this.watchedKey = key;
     this.watchedUri = base;
-    const listen = (changed: vscode.Uri) => {
+    this.watcher = watchImmediateChildren(base, (changed) => {
       this.noteListingEvent(changed);
-    };
-    const disposables: vscode.Disposable[] = [];
-    for (const pattern of ['*', '.*']) {
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(base, pattern),
-        false,
-        true,
-        false,
-      );
-      disposables.push(watcher, watcher.onDidCreate(listen), watcher.onDidDelete(listen));
-    }
-    this.watcher = vscode.Disposable.from(...disposables);
+    });
   }
 
   dispose(): void {

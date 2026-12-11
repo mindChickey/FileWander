@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
-import { buildEntries, formatListing, parentPath } from './listing';
+import { watchImmediateChildren } from './directoryWatch';
+import { entriesFromRaw, formatListing } from './listing';
 import { messages } from './messages';
+import { isImmediateChild, trimSlash } from './paths';
 
 export const directoryPreviewScheme = 'filewander';
 
@@ -38,6 +40,7 @@ interface PreviewWatch {
   timer: ReturnType<typeof setTimeout> | undefined;
   refreshToken: number;
   lastText: string | undefined;
+  lastToken: number;
 }
 
 export class DirectoryListingProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
@@ -73,11 +76,17 @@ export class DirectoryListingProvider implements vscode.TextDocumentContentProvi
 
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     this.ensureWatch(uri);
+    const key = previewKey(uri);
+    const watch = this.watches.get(key);
+    const token = watch ? ++watch.refreshToken : 0;
     const text = await this.readListing(uri);
-    const watch = this.watches.get(previewKey(uri));
-    if (watch) {
-      watch.lastText = text;
+    if (!watch || this.watches.get(key) !== watch || token !== watch.refreshToken) {
+      if (watch && watch.lastToken > token && watch.lastText !== undefined) {
+        return watch.lastText;
+      }
+      return text;
     }
+    this.rememberText(watch, token, text);
     return text;
   }
 
@@ -85,11 +94,7 @@ export class DirectoryListingProvider implements vscode.TextDocumentContentProvi
     const { dir, showHidden } = directoryFromPreview(uri);
     try {
       const raw = await vscode.workspace.fs.readDirectory(dir);
-      const entries = buildEntries(
-        raw.map(([name, type]) => ({ name, type })),
-        { showHidden, includeParent: false },
-      );
-      return formatListing(entries);
+      return formatListing(entriesFromRaw(raw, { showHidden, includeParent: false }));
     } catch {
       return messages.cannotReadDirectory + '\n';
     }
@@ -101,26 +106,16 @@ export class DirectoryListingProvider implements vscode.TextDocumentContentProvi
     }
     const { dir } = directoryFromPreview(uri);
     const base = dir.with({ path: trimSlash(dir.path) });
-    const listen = (changed: vscode.Uri) => {
-      this.noteChange(uri, changed);
-    };
-    const disposables: vscode.Disposable[] = [];
-    for (const pattern of ['*', '.*']) {
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(base, pattern),
-        false,
-        true,
-        false,
-      );
-      disposables.push(watcher, watcher.onDidCreate(listen), watcher.onDidDelete(listen));
-    }
     this.watches.set(previewKey(uri), {
       uri,
       dir: base,
-      watcher: vscode.Disposable.from(...disposables),
+      watcher: watchImmediateChildren(base, (changed) => {
+        this.noteChange(uri, changed);
+      }),
       timer: undefined,
       refreshToken: 0,
       lastText: undefined,
+      lastToken: 0,
     });
   }
 
@@ -158,8 +153,13 @@ export class DirectoryListingProvider implements vscode.TextDocumentContentProvi
     if (text === watch.lastText) {
       return;
     }
-    watch.lastText = text;
+    this.rememberText(watch, token, text);
     this.changes.fire(watch.uri);
+  }
+
+  private rememberText(watch: PreviewWatch, token: number, text: string): void {
+    watch.lastText = text;
+    watch.lastToken = token;
   }
 
   private onDocumentClosed(document: vscode.TextDocument): void {
@@ -191,16 +191,4 @@ export class DirectoryListingProvider implements vscode.TextDocumentContentProvi
 
 function previewKey(uri: vscode.Uri): string {
   return uri.toString();
-}
-
-function isImmediateChild(dir: vscode.Uri, target: vscode.Uri): boolean {
-  if (target.scheme !== dir.scheme || target.authority !== dir.authority) {
-    return false;
-  }
-  const parent = parentPath(target.path);
-  return parent !== undefined && trimSlash(parent) === trimSlash(dir.path);
-}
-
-function trimSlash(path: string): string {
-  return path.length > 1 ? path.replace(/\/+$/, '') : path;
 }

@@ -52,7 +52,7 @@ export function formatListing(entries: Listed[]): string {
   return lines.length > 0 ? lines.join('\n') + '\n' : messages.emptyDirectory + '\n';
 }
 
-export function kindFromBits(type: number): Kind {
+function kindFromBits(type: number): Kind {
   const symlink = (type & FileTypeSymbolicLink) !== 0;
   const dir = (type & FileTypeDirectory) !== 0;
   if (symlink && dir) {
@@ -65,6 +65,30 @@ export function kindFromBits(type: number): Kind {
     return 'symlinkFile';
   }
   return 'file';
+}
+
+export function sameListing(a: Listed[], b: Listed[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].name !== b[i].name || a[i].kind !== b[i].kind) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function entriesFromRaw(
+  raw: readonly (readonly [string, number])[],
+  options: { showHidden: boolean; includeParent: boolean },
+): Listed[] {
+  const entries: RawEntry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    entries.push({ name: item[0], type: item[1] });
+  }
+  return buildEntries(entries, options);
 }
 
 export function buildEntries(

@@ -139,6 +139,22 @@ function windowRange(count: number, height: number): { start: number; end: numbe
   return { start, end };
 }
 
+function windowSignature(rows: VisibleRow[], start: number, end: number): string {
+  let signature = '';
+  for (let i = start; i < end; i++) {
+    const item = rows[i];
+    signature += String(item.index) + '\0' + item.entry.name + '\0' + item.entry.kind + '\0';
+    const positions = item.positions;
+    if (positions) {
+      for (let j = 0; j < positions.length; j++) {
+        signature += String(positions[j]) + ',';
+      }
+    }
+    signature += '\n';
+  }
+  return signature;
+}
+
 function paintSelectionClasses(): void {
   const nodes = els().listWindow.children;
   for (let i = 0; i < nodes.length; i++) {
@@ -192,13 +208,20 @@ export function layoutList(force: boolean, pinSelection: boolean): void {
       setScrollTop(maxScroll);
     }
     const range = windowRange(rows.length, height);
-    if (!force && range.start === session.paintedStart && range.end === session.paintedEnd && height === session.paintedHeight) {
+    const signature = windowSignature(rows, range.start, range.end);
+    const sameWindow =
+      range.start === session.paintedStart &&
+      range.end === session.paintedEnd &&
+      height === session.paintedHeight &&
+      (!force || signature === session.paintedSignature);
+    if (sameWindow) {
       paintSelectionClasses();
       return;
     }
     session.paintedStart = range.start;
     session.paintedEnd = range.end;
     session.paintedHeight = height;
+    session.paintedSignature = signature;
     listWindow.style.top = (listPad + range.start * height) + 'px';
     const fragment = document.createDocumentFragment();
     for (let i = range.start; i < range.end; i++) {

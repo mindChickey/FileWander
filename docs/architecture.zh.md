@@ -26,12 +26,15 @@ flowchart LR
 | 文件 | 职责 |
 | --- | --- |
 | `src/extension.ts` | 注册 webview 视图和 `filewander:` 文档提供器。在 webview 出现之前先读一次目录。 |
-| `src/rangerProvider.ts` | 当前目录、选中项、导航、编辑器预览、跟随，以及侧边栏的文件监视。新建和转到路径在对话框返回之后，由这里加载并预览。 |
+| `src/rangerProvider.ts` | 当前目录、选中项、导航、跟随和过滤。持有 `loadToken`。新建和转到路径在对话框返回之后，由这里加载并预览。 |
+| `src/editorPreview.ts` | 编辑器预览队列、`previewToken`，以及固定标签和临时预览标签的选择。 |
+| `src/directoryWatch.ts` | 侧边栏当前目录的文件系统监视。直接子项的 `*` / `.*` 监视器也从这里创建，供目录预览复用。 |
 | `src/actions.ts` | 新建和转到路径的对话框与创建，以及在当前目录打开终端。 |
 | `src/page/` | 页面。`html.ts` 拼出 HTML：读入 `style.css` 和打包后的脚本，并内联 `markup.ts` 的正文。浏览器脚本单独做类型检查后打包成 `out/page.js`。 |
 | `src/protocol.ts` | 宿主和页面共用的按键表类型和消息。 |
-| `src/listing.ts` | 纯函数：条目种类、排序、标签、父路径，以及跟随该选中哪一行。 |
+| `src/listing.ts` | 纯函数：条目种类、排序、标签、列表比较、父路径，以及跟随该选中哪一行。不引用 VS Code。 |
 | `src/directoryPreview.ts` | 目录列表的文本文档，以及刷新这些文档的监视器。 |
+| `src/paths.ts` | 路径比较、主目录展开、工作区定位，以及直接子项判断。 |
 | `src/fuzzy.ts` | 快速打开的打分器，从 VS Code 的 `filters.ts` 移植。 |
 | `src/keys.ts` | 把 `filewander.keys.*` 读成一张表。动作名单在 `protocol.ts`。 |
 | `src/messages.ts` | 全部面向用户的英文字符串。 |
@@ -48,13 +51,14 @@ flowchart LR
 
 ## 状态
 
-`RangerProvider` 保存：
+`RangerProvider` 保存当前目录，以及：
 
 - `cwd`、`entries`、`index`、`showHidden`、`error`
 - `memory`，从目录映射到上次选中的子项名字
-- `query`、`querySeq`、`matches`
-- `loadToken`、`previewToken`，以及一条预览队列
-- 侧边栏当前目录的一个文件系统监视器
+- `query`、`querySeq`、`queryMiss`、`matches`
+- `loadToken`
+
+预览队列和 `previewToken` 在 `EditorPreview`。侧边栏当前目录的文件系统监视在 `ListingWatcher`。
 
 `load` 是列表的唯一写入者。调用方传入目录、可选的要选中的名字，以及选项：
 
@@ -101,7 +105,7 @@ webview 到宿主：
 
 ## 屏幕上的列表
 
-`layoutList` 只绘制可见行，再加上八行预绘。行高取隐藏探针的高度，探针是 `--vscode-editor-font-size` 的 `1.5` 倍。占位元素撑起滚动高度。探针或列表尺寸变化时，`ResizeObserver` 重绘。数据变化时把选中项滚进可见区域。用户自己滚动时只重绘。
+`layoutList` 只绘制可见行，再加上八行预绘。行高取隐藏探针的高度，探针是 `--vscode-editor-font-size` 的 `1.5` 倍。占位元素撑起滚动高度。探针或列表尺寸变化时，`ResizeObserver` 重绘。数据变化时把选中项滚进可见区域。用户自己滚动时只重绘。可见窗口的范围、行高，以及每行的下标、名字、种类和命中位置都没变时，只更新选中样式。
 
 标签由 `listing.ts` 的 `entryLabel` 和 `entrySuffix` 生成。`..` 这一行仍然是 `..`。种类是 `Kind`：`parent`、`dir`、`file`、`symlinkDir`、`symlinkFile`。
 

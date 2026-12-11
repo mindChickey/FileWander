@@ -1,6 +1,6 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
-import { Listed, baseName, parentPath } from './listing';
+import { baseName, parentPath } from './listing';
 
 export function sameDirectory(a: vscode.Uri, b: vscode.Uri): boolean {
   return a.scheme === b.scheme && a.authority === b.authority && trimSlash(a.path) === trimSlash(b.path);
@@ -16,18 +16,6 @@ export function isImmediateChild(dir: vscode.Uri, target: vscode.Uri): boolean {
   }
   const parent = parentPath(target.path);
   return parent !== undefined && trimSlash(parent) === trimSlash(dir.path);
-}
-
-export function sameListing(a: Listed[], b: Listed[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i].name !== b[i].name || a[i].kind !== b[i].kind) {
-      return false;
-    }
-  }
-  return true;
 }
 
 export function expandHome(text: string): string {

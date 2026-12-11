@@ -1,9 +1,10 @@
 import { messages } from '../messages';
-import type { HostToPage, QueryMatch } from '../protocol';
-import { applyKeyTitles, clearChord, handleKey, normalizeKeys } from './chords';
+import type { HostToPage, KeyMap, QueryMatch, ViewState } from '../protocol';
+import { applyKeyTitles, clearChord, handleKey, installKeys, runAction } from './chords';
 import { bindList, layoutList } from './list';
 import {
   bindQuery,
+  clearQueryState,
   filterReady,
   leaveQuery,
   moveVisible,
@@ -73,61 +74,79 @@ function onMessage(event: MessageEvent): void {
   if (!message) {
     return;
   }
-  if (message.type === 'keys') {
-    session.keys = normalizeKeys(message.keys);
-    clearChord();
-    applyKeyTitles();
-    return;
-  }
-  if (message.type === 'previewHold') {
-    setPreviewHold(!!message.hold);
-    return;
-  }
-  if (message.type === 'claimFocus') {
-    claimFocus();
-    return;
-  }
-  if (message.type === 'focusQuery') {
-    const queryInput = els().queryInput;
-    session.queryMode = true;
-    queryInput.value = '';
-    session.activeMatches = null;
-    session.armEnter = false;
-    render();
-    queryInput.focus();
-    return;
-  }
-  if (message.type === 'cursor') {
-    session.state.index = message.index;
-    layoutList(false, true);
-    return;
-  }
-  if (message.type === 'filter') {
-    if (message.seq !== session.querySeq) {
+  switch (message.type) {
+    case 'keys':
+      applyKeys(message.keys);
       return;
-    }
-    session.appliedSeq = message.seq;
-    applyHostMatches(message.matches, message.index);
+    case 'previewHold':
+      setPreviewHold(!!message.hold);
+      return;
+    case 'claimFocus':
+      claimFocus();
+      return;
+    case 'focusQuery':
+      focusQuery();
+      return;
+    case 'cursor':
+      applyCursor(message.index);
+      return;
+    case 'filter':
+      applyFilter(message);
+      return;
+    case 'state':
+      if (message.entries) {
+        applyState(message);
+      }
+      return;
+  }
+}
+
+function applyKeys(keys: KeyMap): void {
+  installKeys(keys);
+  clearChord();
+  applyKeyTitles();
+}
+
+function focusQuery(): void {
+  const queryInput = els().queryInput;
+  session.queryMode = true;
+  queryInput.value = '';
+  session.activeMatches = null;
+  session.armEnter = false;
+  render();
+  queryInput.focus();
+}
+
+function applyCursor(index: number): void {
+  session.state.index = index;
+  layoutList(false, true);
+}
+
+function applyFilter(message: Extract<HostToPage, { type: 'filter' }>): void {
+  if (message.seq !== session.querySeq) {
     return;
   }
-  if (message.type === 'state' && message.entries) {
-    const queryInput = els().queryInput;
-    const typingAhead = document.activeElement === queryInput && queryInput.value !== (message.query || '');
-    session.state = message;
-    if (typingAhead) {
-      session.activeMatches = null;
-      post({ type: 'query', text: queryInput.value, seq: ++session.querySeq });
-    } else {
-      if (document.activeElement !== queryInput) {
-        queryInput.value = message.query || '';
-      }
-      session.activeMatches = message.matches || null;
-      if (!queryInput.value) {
-        session.appliedSeq = session.querySeq;
-      }
+  session.appliedSeq = message.seq;
+  applyHostMatches(message.matches, message.index);
+}
+
+function applyState(message: ViewState): void {
+  const queryInput = els().queryInput;
+  const typingAhead = document.activeElement === queryInput && queryInput.value !== (message.query || '');
+  session.state = message;
+  if (typingAhead) {
+    session.activeMatches = null;
+    post({ type: 'query', text: queryInput.value, seq: ++session.querySeq });
+  } else {
+    if (document.activeElement !== queryInput) {
+      queryInput.value = message.query || '';
     }
-    render();
+    session.activeMatches = message.matches || null;
+    if (!queryInput.value) {
+      session.appliedSeq = session.querySeq;
+    }
   }
+  render();
 }
 
 function clearQueryFromBlur(): void {
@@ -137,13 +156,9 @@ function clearQueryFromBlur(): void {
     if (session.previewHold || document.hasFocus()) {
       return;
     }
-    if (!session.queryMode && !els().queryInput.value && !session.activeMatches) {
+    if (!clearQueryState()) {
       return;
     }
-    session.queryMode = false;
-    session.armEnter = false;
-    els().queryInput.value = '';
-    session.activeMatches = null;
     post({ type: 'query', text: '', seq: ++session.querySeq });
     render();
   }, 400);
@@ -206,16 +221,16 @@ function onKeyDown(event: KeyboardEvent): void {
 function bindChrome(): void {
   const { createButton, terminalButton, followButton, gotoButton } = els();
   createButton.addEventListener('click', () => {
-    post({ type: 'create' });
+    runAction('create');
   });
   terminalButton.addEventListener('click', () => {
-    post({ type: 'terminal' });
+    runAction('terminal');
   });
   followButton.addEventListener('click', () => {
-    post({ type: 'follow' });
+    runAction('follow');
   });
   gotoButton.addEventListener('click', () => {
-    post({ type: 'goto' });
+    runAction('goto');
   });
 }
 
@@ -229,7 +244,7 @@ function required<T extends HTMLElement>(id: string): T {
 
 function start(): void {
   session.vscode = acquireVsCodeApi();
-  session.keys = normalizeKeys(filewanderKeys);
+  installKeys(filewanderKeys);
   session.elements = {
     pathEl: required('path'),
     createButton: required('create'),

@@ -8,17 +8,23 @@ export function filterReady(): boolean {
   return !els().queryInput.value || session.appliedSeq === session.querySeq;
 }
 
-export function leaveQuery(): void {
-  const { queryInput, list } = els();
-  const dirty = session.queryMode || queryInput.value || session.activeMatches;
+export function clearQueryState(): boolean {
+  const queryInput = els().queryInput;
+  const dirty = session.queryMode || queryInput.value.length > 0 || session.activeMatches !== null;
   session.queryMode = false;
   session.armEnter = false;
   queryInput.value = '';
   session.activeMatches = null;
+  return dirty;
+}
+
+export function leaveQuery(): void {
+  const dirty = clearQueryState();
   if (dirty) {
     post({ type: 'query', text: '', seq: ++session.querySeq });
     calls.render();
   }
+  const list = els().list;
   if (document.activeElement !== list) {
     list.focus();
   }
