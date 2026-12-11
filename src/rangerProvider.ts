@@ -31,6 +31,8 @@ import {
 import type { PageToHost, QueryMatch, ViewState } from './protocol';
 import { getWebviewHtml } from './page/html';
 
+const BlurCloseDelayMs = 400;
+
 export class RangerProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'filewander.ranger';
 
@@ -51,6 +53,11 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private readonly memory = new Map<string, string>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private suppressFollowUri: string | undefined;
+  private suppressNextActive = false;
+  private sidebarFocused = false;
+  private previewHolding = false;
+  private reopenPreviewOnFocus = false;
+  private blurCloseTimer: ReturnType<typeof setTimeout> | undefined;
   private loadingDepth = 0;
   private disposed = false;
   private readonly editorPreview = new EditorPreview({
@@ -58,8 +65,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
       this.suppressFollowUri = uri;
     },
     suppressedUri: () => this.suppressFollowUri,
+    suppressNextFollow: () => {
+      this.suppressNextActive = true;
+    },
+    releaseNextFollow: () => {
+      this.suppressNextActive = false;
+    },
     postHold: (hold) => {
-      this.postPreviewHold(hold);
+      this.onPreviewHold(hold);
     },
   });
   private readonly listingWatcher = new ListingWatcher({
@@ -133,12 +146,14 @@ export class RangerProvider implements vscode.WebviewViewProvider {
 
   dispose(): void {
     this.disposed = true;
+    this.clearBlurClose();
     this.editorPreview.cancel();
     this.disposeSubscriptions();
   }
 
   private disposeSubscriptions(): void {
     this.clearFocusClaim();
+    this.clearBlurClose();
     this.listingWatcher.dispose();
     for (const subscription of this.subscriptions) {
       subscription.dispose();
@@ -175,6 +190,11 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   }
 
   private async onActiveEditorChanged(editor: vscode.TextEditor | undefined): Promise<void> {
+    if (this.suppressNextActive) {
+      this.suppressNextActive = false;
+      this.suppressFollowUri = undefined;
+      return;
+    }
     const uri = editor?.document.uri;
     if (uri && uri.toString() === this.suppressFollowUri) {
       this.suppressFollowUri = undefined;
@@ -232,7 +252,10 @@ export class RangerProvider implements vscode.WebviewViewProvider {
   private async onMessage(message: PageToHost): Promise<void> {
     switch (message.type) {
       case 'focus':
+        this.onSidebarFocus();
+        break;
       case 'blur':
+        this.onSidebarBlur();
         break;
       case 'ready':
         this.ready = true;
@@ -634,6 +657,62 @@ export class RangerProvider implements vscode.WebviewViewProvider {
     }
     await this.focusSidebar();
     this.claimFocus(view);
+  }
+
+  private onSidebarFocus(): void {
+    this.sidebarFocused = true;
+    this.clearBlurClose();
+    if (this.disposed || !this.reopenPreviewOnFocus) {
+      return;
+    }
+    this.reopenPreviewOnFocus = false;
+    this.schedulePreview();
+  }
+
+  private onSidebarBlur(): void {
+    this.sidebarFocused = false;
+    if (this.previewHolding) {
+      return;
+    }
+    this.armBlurClose();
+  }
+
+  private onPreviewHold(hold: boolean): void {
+    this.previewHolding = hold;
+    if (hold || this.sidebarFocused) {
+      this.clearBlurClose();
+    } else {
+      this.armBlurClose();
+    }
+    this.postPreviewHold(hold);
+  }
+
+  private armBlurClose(): void {
+    if (this.disposed || this.blurCloseTimer) {
+      return;
+    }
+    this.blurCloseTimer = setTimeout(() => {
+      this.blurCloseTimer = undefined;
+      void this.closePreviewForBlur();
+    }, BlurCloseDelayMs);
+  }
+
+  private clearBlurClose(): void {
+    if (!this.blurCloseTimer) {
+      return;
+    }
+    clearTimeout(this.blurCloseTimer);
+    this.blurCloseTimer = undefined;
+  }
+
+  private async closePreviewForBlur(): Promise<void> {
+    if (this.disposed || this.sidebarFocused || this.previewHolding) {
+      return;
+    }
+    const closed = await this.editorPreview.closeOwnedPreview();
+    if (closed && !this.disposed) {
+      this.reopenPreviewOnFocus = true;
+    }
   }
 
   private postPreviewHold(hold: boolean): void {

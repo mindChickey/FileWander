@@ -7,7 +7,14 @@ const PreviewDelayMs = 80;
 export interface PreviewHooks {
   suppressFollow(uri: string | undefined): void;
   suppressedUri(): string | undefined;
+  suppressNextFollow(): void;
+  releaseNextFollow(): void;
   postHold(hold: boolean): void;
+}
+
+interface OwnedPreview {
+  key: string;
+  viewColumn: vscode.ViewColumn;
 }
 
 export class EditorPreview {
@@ -17,6 +24,8 @@ export class EditorPreview {
   private previewHoldToken: number | undefined;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
   private previewQueue: Promise<void> = Promise.resolve();
+  private ownedPreview: OwnedPreview | undefined;
+  private ownedGeneration = 0;
 
   schedule(uri: vscode.Uri | undefined): void {
     this.cancel();
@@ -40,6 +49,7 @@ export class EditorPreview {
   }
 
   async open(uri: vscode.Uri): Promise<void> {
+    this.releaseOwnedPreview();
     this.cancel();
     const key = uri.toString();
     this.hooks.suppressFollow(key);
@@ -194,13 +204,104 @@ export class EditorPreview {
   private async showPreview(uri: vscode.Uri): Promise<boolean> {
     const fixedTab = this.findFixedTab(uri);
     if (fixedTab) {
+      if (this.ownedPreview?.key === this.resourceKey(uri)) {
+        this.releaseOwnedPreview();
+      }
       return this.isShowing(fixedTab) || this.showDocument(uri, this.groupOf(fixedTab), false);
     }
     const group = this.groupOf(this.findPreviewTab());
-    if (this.previewEnabled()) {
-      return this.showDocument(uri, group, true);
+    const opened = this.previewEnabled()
+      ? await this.showDocument(uri, group, true)
+      : await this.openTransient(uri, group);
+    if (opened) {
+      this.rememberOwned(uri, group);
     }
-    return this.openTransient(uri, group);
+    return opened;
+  }
+
+  // Drop the browsing preview before an explicit edit open, so a later blur cannot close it.
+  private releaseOwnedPreview(): void {
+    this.ownedPreview = undefined;
+    this.ownedGeneration++;
+  }
+
+  private rememberOwned(uri: vscode.Uri, preferred: vscode.TabGroup | undefined): void {
+    const key = this.resourceKey(uri);
+    for (const group of this.groupsPreferring(preferred)) {
+      const tab = group.tabs.find(
+        (item) => this.sameResource(this.tabResource(item), uri) && !this.isFixedTab(item),
+      );
+      if (tab) {
+        this.ownedPreview = { key, viewColumn: group.viewColumn };
+        return;
+      }
+    }
+    const group = this.groupMatching(preferred) ?? vscode.window.tabGroups.activeTabGroup;
+    const opened = group.tabs.find((item) => this.sameResource(this.tabResource(item), uri));
+    if (opened) {
+      this.ownedPreview = { key, viewColumn: group.viewColumn };
+    }
+  }
+
+  private groupsPreferring(preferred: vscode.TabGroup | undefined): readonly vscode.TabGroup[] {
+    const all = vscode.window.tabGroups.all;
+    const first = this.groupMatching(preferred) ?? vscode.window.tabGroups.activeTabGroup;
+    return [first, ...all.filter((group) => group !== first)];
+  }
+
+  private groupMatching(preferred: vscode.TabGroup | undefined): vscode.TabGroup | undefined {
+    if (!preferred) {
+      return undefined;
+    }
+    return (
+      vscode.window.tabGroups.all.find((group) => group === preferred) ??
+      vscode.window.tabGroups.all.find((group) => group.viewColumn === preferred.viewColumn)
+    );
+  }
+
+  private findOwnedTab(owned: OwnedPreview): vscode.Tab | undefined {
+    const group = vscode.window.tabGroups.all.find((item) => item.viewColumn === owned.viewColumn);
+    if (!group) {
+      return undefined;
+    }
+    return group.tabs.find((tab) => {
+      const resource = this.tabResource(tab);
+      return Boolean(resource && this.resourceKey(resource) === owned.key);
+    });
+  }
+
+  // Close the preview this browse opened. A dirty tab, or one released for editing, stays open.
+  async closeOwnedPreview(): Promise<boolean> {
+    const generation = this.ownedGeneration;
+    const owned = this.ownedPreview;
+    if (!owned) {
+      return false;
+    }
+    const tab = this.findOwnedTab(owned);
+    if (this.ownedPreview !== owned || generation !== this.ownedGeneration) {
+      return false;
+    }
+    if (!tab || tab.isDirty) {
+      this.ownedPreview = undefined;
+      return false;
+    }
+    const active = Boolean(tab.isActive && this.groupOf(tab)?.isActive);
+    this.ownedPreview = undefined;
+    if (active) {
+      this.hooks.suppressNextFollow();
+    }
+    try {
+      const closed = await vscode.window.tabGroups.close(tab, true);
+      if (!closed && active) {
+        this.hooks.releaseNextFollow();
+      }
+      return closed;
+    } catch {
+      if (active) {
+        this.hooks.releaseNextFollow();
+      }
+      return false;
+    }
   }
 
   private setPreviewHold(token: number): void {

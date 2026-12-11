@@ -99,7 +99,7 @@ webview 到宿主：
 | `activate` | 打开。可带下标；过滤框的 `Enter` 带 `fromQuery`。 |
 | `parent`、`toggleHidden`、`create`、`terminal`、`follow`、`goto` | 对应动作。 |
 | `query` | 过滤文字和序号。空字符串表示清空过滤。 |
-| `focus`、`blur` | 接收后忽略。宿主不跟踪 webview 焦点。 |
+| `focus`、`blur` | 跟踪侧边栏焦点。真正失焦时关掉这次浏览打开的预览。 |
 
 过滤结果只在 `seq` 等于最新输入时应用。回复到达前提下的 `Enter` 会先记下，回复到达后再提交。过滤框里的文字比宿主更新时，收到 `state` 会再发一次查询，刷新不能把文字打回去。
 
@@ -123,7 +123,9 @@ webview 到宿主：
 
 每次预览都把 `suppressFollowUri` 设成即将出现的 URI。下一次活动编辑器事件若是这个 URI，就被吃掉，侧边栏选中项不动。打开失败会清掉这个抑制。
 
-真正打开文件时使用 `preview: false`，然后聚焦编辑器组，并取消尚未执行的预览。`..` 走父目录动作。目录则以 `preview: true` 加载子目录。
+真正打开文件时使用 `preview: false`，然后聚焦编辑器组，并取消尚未执行的预览。`open` 在此之前放弃浏览预览的所有权，所以这一步打开的文件不会被失焦关掉。`..` 走父目录动作。目录则以 `preview: true` 加载子目录。
+
+成功打开、且不是已有固定标签时，记下资源键和该组的 `viewColumn`。只是把另一个文件的固定标签显示出来时，不记那份固定标签；先前记下的浏览预览仍留到失焦再关。侧边栏失焦后等 400ms。焦点在这段时间内回来，或 `previewHold` 还在，就不关。时间到了，用 `tabGroups.close` 关掉记下的标签，并保留焦点。有未保存修改的不关。被关掉的标签如果正是活动编辑器，下一次活动编辑器变化不带动选中项。焦点回到侧边栏时，按当前选中项再安排预览。
 
 目录预览 URI 使用 `filewander` 方案。路径是目录路径。查询参数保存原来的方案，以及是否包含隐藏名字，因此两种列表是不同文档。`DirectoryListingProvider.provideTextDocumentContent` 用 `formatListing` 格式化名字，其中不含 `..`。空目录的文字是 `Empty directory`。读不了的目录是 `Cannot read this directory`。
 

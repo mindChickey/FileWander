@@ -39,6 +39,8 @@ Moving onto a file reuses one preview tab:
 
 This does not change `workbench.editor.enablePreview`. When that setting is off, FileWander still uses one transient preview tab.
 
+Leaving the sidebar closes that browsing preview. A tab already kept open, and a file opened for editing, stay open.
+
 Moving onto a directory shows that directory’s names in the editor. The text updates when a file or directory is created or deleted directly inside it.
 
 The sidebar list refreshes the same way for the current directory. Refresh keeps the current selection when that name is still there, and does not open a new preview.
